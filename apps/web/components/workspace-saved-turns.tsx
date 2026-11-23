@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { ApiClientError } from "@/lib/api/client"
-import type { WorkspaceSearchHit, WorkspaceTurn } from "@/lib/api/workspace"
+import type { WorkspaceSearchHit, WorkspaceTextSource, WorkspaceTurn } from "@/lib/api/workspace"
 import { useWorkspaceSession } from "@/lib/workspace-session-context"
 
 function mergeTurns(current: WorkspaceTurn[], updates: WorkspaceTurn[]) {
@@ -35,11 +35,47 @@ export function useWorkspaceTurns(notebookId: string, chatId?: string) {
   const [refresh, setRefresh] = useState(0)
   const pollTargetId = useId()
   const action = useRef<AbortController | null>(null)
+  const evidenceRequest = useRef<AbortController | null>(null)
   const retryKeys = useRef(new Map<string, string>())
   const mostRecentPageSequence = useRef(0)
   const knownActiveRun = useRef<string | null>(null)
 
-  useEffect(() => () => action.current?.abort(), [])
+  useEffect(() => () => {
+    action.current?.abort()
+    evidenceRequest.current?.abort()
+  }, [])
+
+  async function inspect(turn: WorkspaceTurn, open: (hit: WorkspaceSearchHit) => void, withdraw: (source: WorkspaceTextSource) => void) {
+    const source = turn.run.evidence?.source
+    if (!chatId || !source || !navigator.onLine || !session.isCurrent()) return
+    evidenceRequest.current?.abort()
+    const controller = new AbortController()
+    evidenceRequest.current = controller
+    setActionError("")
+    try {
+      const latest = await getWorkspaceRun(notebookId, chatId, turn.run.run_id, controller.signal)
+      if (controller.signal.aborted || !session.isCurrent()) return
+      setTurns(current => mergeTurns(current, [latest]))
+      const evidence = latest.run.evidence
+      if (latest.run.status !== "completed" || !latest.run.answer || !evidence) {
+        withdraw(source)
+        return
+      }
+      open({
+        kind: "text", source: evidence.source,
+        block: { block_id: evidence.block_id, start_char: evidence.start_char, end_char: evidence.end_char, text: evidence.excerpt },
+      })
+    } catch (caught) {
+      if (controller.signal.aborted || !session.isCurrent()) return
+      if (caught instanceof ApiClientError && (caught.status === 403 || caught.status === 404)) {
+        setTurns(current => current.filter(saved => saved.turn_id !== turn.turn_id))
+        withdraw(source)
+      }
+      setActionError("Could not open the saved evidence.")
+    } finally {
+      if (evidenceRequest.current === controller) evidenceRequest.current = null
+    }
+  }
 
   useEffect(() => {
     if (!chatId) return
@@ -206,7 +242,7 @@ export function useWorkspaceTurns(notebookId: string, chatId?: string) {
   }
 
   return {
-    turns, error, actionError, offline, acting, act, pollTargetId, hasEarlier: next != null, readingOlder, loadEarlier,
+    turns, error, actionError, offline, acting, act, inspect, pollTargetId, hasEarlier: next != null, readingOlder, loadEarlier,
     active: turns.some(active),
     retry: () => setRefresh(current => current + 1),
     accepted,
@@ -214,7 +250,7 @@ export function useWorkspaceTurns(notebookId: string, chatId?: string) {
 }
 
 const failures = {
-  access_changed: "Workspace authorization changed before the answer could be saved.",
+  access_changed: "This answer is unavailable because workspace access changed.",
   evidence_unavailable: "The pinned passage is unavailable. Select an available passage for a new question.",
   model_unavailable: "The configured local Ollama model is unavailable. Check the model and try a new question.",
   answer_unverified: "Ollama returned an answer whose evidence could not be verified.",
@@ -222,9 +258,10 @@ const failures = {
   recovery_exhausted: "The worker could not prepare this run after three claims. You can retry it.",
 } satisfies Record<NonNullable<WorkspaceTurn["run"]["failure"]>, string>
 
-export function WorkspaceSavedTurns({ history, onOpen, onRestore }: {
+export function WorkspaceSavedTurns({ history, onOpen, onEvidenceUnavailable, onRestore }: {
   history: ReturnType<typeof useWorkspaceTurns>
   onOpen: (hit: WorkspaceSearchHit) => void
+  onEvidenceUnavailable: (source: WorkspaceTextSource) => void
   onRestore: (question: string) => void
 }) {
   const latest = history.turns.at(-1)
@@ -269,10 +306,7 @@ export function WorkspaceSavedTurns({ history, onOpen, onRestore }: {
             <p className="text-sm leading-6 whitespace-pre-wrap wrap-anywhere">{block.text}</p>
             <ul className="space-y-1">
               {block.citations.map((citation, number) => <li key={number}>
-                <button type="button" className="block min-h-11 w-full rounded-md px-2 py-2 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring" onClick={() => onOpen({
-                  kind: "text", source: evidence.source,
-                  block: { block_id: evidence.block_id, start_char: evidence.start_char, end_char: evidence.end_char, text: evidence.excerpt },
-                })}>
+                <button type="button" aria-disabled={history.offline} className="block min-h-11 w-full rounded-md px-2 py-2 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring" onClick={() => { void history.inspect(turn, onOpen, onEvidenceUnavailable) }}>
                   <span className="block text-xs font-semibold text-primary wrap-anywhere">{evidence.source.title}</span>
                   <span className="block text-xs text-muted-foreground wrap-anywhere">“{citation.quote}”</span>
                 </button>

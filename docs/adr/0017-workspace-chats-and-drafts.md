@@ -83,3 +83,25 @@ and issues fresh authorization. A retry uses its own submission key and leaves t
 current draft revision alone. Restoring a question goes through the existing draft
 revision checks. The web client polls only a visible, connected, active run and
 merges projections by run revision.
+
+## W4.2 Evidence withdrawal
+
+For the one-passage Ollama run, the accepted source, version, block and digest record the
+whole provider dependency even if the model returns zero citations. The worker checks
+that same block at dispatch and publication. History verifies the exact saved excerpt against
+its original version. Saving a replacement with the same title creates a different source
+version and leaves the original citation identity intact.
+
+The notebook marks a removed pasted-text version ineligible for new retrieval and admission.
+Owners who retain access can read its original version and saved answers. Deletion, moving the
+source outside the notebook, or loss of notebook ownership updates affected runs in the same
+PostgreSQL transaction. It advances the run revision, clears stored answer and evidence, and
+ends any active lease. It retains the turn identity, original pin, and possible-dispatch marker.
+Workers lock the exact source and its owning notebook before updating the run, then recheck the
+lease and grant before dispatch or publication. The provider call runs outside that transaction.
+[PostgreSQL row locks](https://www.postgresql.org/docs/17/explicit-locking.html)
+
+Existing browser citation actions re-read the authenticated run before opening a preview.
+Source access is also checked by the exact-version preview endpoint. The full erasure workflow
+and its impact preview remain later work. Durable generation still accepts only one pinned
+pasted-text passage.

@@ -35,6 +35,7 @@ class WorkspaceTextSourceRow(Base):
     content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     spans: Mapped[list[list[int]]] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 def _version(row: WorkspaceTextSourceRow) -> WorkspaceTextVersion:
@@ -103,7 +104,7 @@ class WorkspaceTextRepository:
             row.format,
             row.created_at,
             func.jsonb_array_length(row.spans).label("block_count"),
-        ).where(row.notebook_id == notebook_id)
+        ).where(row.notebook_id == notebook_id, row.removed_at.is_(None))
         if after is not None:
             query = query.where(row.id > after)
         summaries = await self.session.execute(query.order_by(row.id).limit(limit))
@@ -119,6 +120,7 @@ class WorkspaceTextRepository:
         version_id: UUID,
         *,
         lock: bool = False,
+        for_retrieval: bool = False,
     ) -> WorkspaceTextVersion:
         query = (
             select(WorkspaceTextSourceRow)
@@ -132,6 +134,8 @@ class WorkspaceTextRepository:
                 WorkspaceTextSourceRow.version_id == version_id,
             )
         )
+        if for_retrieval:
+            query = query.where(WorkspaceTextSourceRow.removed_at.is_(None))
         row = await self.session.scalar(query.with_for_update(read=True) if lock else query)
         if row is None:
             raise WorkspaceTextNotFound

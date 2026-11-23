@@ -144,19 +144,38 @@ export function WorkspaceTextPreview({ notebookId, source, matchBlock, onExpired
   }, [])
 
   useEffect(() => {
-    const request = new AbortController()
-    void getTextVersion(notebookId, source, request.signal).then(data => {
-      if (!request.signal.aborted) setVersion(data)
-    }).catch(caught => {
-      if (!request.signal.aborted) reportError(caught, onExpired, setError)
-    })
-    return () => request.abort()
+    let pending: AbortController | undefined
+    function read() {
+      pending?.abort()
+      const request = new AbortController()
+      pending = request
+      void getTextVersion(notebookId, source, request.signal).then(data => {
+        if (request.signal.aborted) return
+        setError("")
+        setVersion(data)
+      }).catch(caught => {
+        if (request.signal.aborted) return
+        setVersion(null)
+        reportError(caught, onExpired, setError)
+      })
+    }
+    function resume() {
+      if (navigator.onLine && heading.current?.getClientRects().length) read()
+    }
+    read()
+    window.addEventListener("focus", resume)
+    window.addEventListener("online", resume)
+    return () => {
+      pending?.abort()
+      window.removeEventListener("focus", resume)
+      window.removeEventListener("online", resume)
+    }
   }, [getTextVersion, notebookId, source, onExpired, attempt])
 
   return (
     <div className="space-y-3">
-      <h2 ref={heading} tabIndex={-1} className="rounded text-xl font-semibold">{source.title}</h2>
-      <p className="text-sm text-muted-foreground">{source.format === "markdown" ? "Markdown source" : "Plain text"}</p>
+      <h2 ref={heading} tabIndex={-1} className="rounded text-xl font-semibold">{error ? "Source unavailable" : source.title}</h2>
+      {!error && <p className="text-sm text-muted-foreground">{source.format === "markdown" ? "Markdown source" : "Plain text"}</p>}
       {error ? (
         <>
           <p role="alert" className="text-sm text-destructive">{error}</p>

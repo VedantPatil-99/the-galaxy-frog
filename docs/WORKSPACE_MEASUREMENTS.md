@@ -408,3 +408,27 @@ Use `bun scripts/workspace-durable-ollama.ts` after migrating a disposable local
 database and running `bun run build`. Timing in these controlled-worker tests uses
 explicit holds and shortened leases. The broad workload and live-provider acceptance
 belong to their separate gates.
+
+## W4.2 Evidence provenance and withdrawal
+
+[Issue #31](https://github.com/VedantPatil-99/the-galaxy-frog/issues/31) used disposable
+PostgreSQL 17 with migration `20261124_0030` applied after `20261124_0029`.
+Authenticated API and controlled Ollama fixtures use one pinned pasted-text block per run.
+They cover replacement with the same title, forged block and mismatched version IDs,
+erasure of a dependency when the answer has zero citations, and refusal across notebook
+and account boundaries. Source removal leaves exact historical reads intact and excludes
+the original version from new retrieval and durable admission.
+
+Deletion before dispatch makes no provider call. Deletion or loss of notebook scope after
+dispatch leaves one possible dispatch and no published answer. A deletion after publication
+advances the run revision, clears the answer and evidence, and returns the same withdrawn
+projection from history, run detail, and same-key replay. Private reads retain `Cache-Control:
+no-store`.
+
+The production Chrome fixture opened the original citation, withdrew the exact version in
+PostgreSQL, and retried the already-rendered citation. The conversation withheld the answer
+and the existing preview closed. Reload preserved the withdrawn state and the newer draft.
+The fixture also reran the W4.2 Stop/reconnect and quick-question paths. A separate
+two-account, two-tab browser fixture passed. Both browser fixtures used the local stack
+and synthetic Auth. Run `bun scripts/workspace-durable-ollama.ts` with a migrated disposable
+loopback database and a production web build.

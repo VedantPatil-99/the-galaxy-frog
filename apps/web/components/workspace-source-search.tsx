@@ -9,14 +9,14 @@ import { WorkspaceChatPicker } from "@/components/workspace-chat-picker"
 import { ElapsedBadge, EvidenceMatchButton, evidenceId, location, sourceTitle } from "@/components/workspace-evidence-display"
 import { WorkspaceSavedTurns, useWorkspaceTurns } from "@/components/workspace-saved-turns"
 import { ApiClientError } from "@/lib/api/client"
-import type { WorkspaceAnswer, WorkspaceChat, WorkspaceSearchHit, WorkspaceTurnIntent } from "@/lib/api/workspace"
+import type { WorkspaceAnswer, WorkspaceChat, WorkspaceSearchHit, WorkspaceTextSource, WorkspaceTurnIntent } from "@/lib/api/workspace"
 import { useWorkspaceSession } from "@/lib/workspace-session-context"
 import { useWorkspaceDraft, type DraftFlushRef } from "@/lib/use-workspace-draft"
 import { readPendingTurn, writePendingTurn } from "@/lib/workspace-draft-recovery"
 
 const maxPassages = 6
 
-function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, draftFlushRef, onDraftPresence, onConsumed, onOpen, onExpired }: {
+function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, draftFlushRef, onDraftPresence, onConsumed, onOpen, onEvidenceUnavailable, onExpired }: {
   accountId: string
   notebookId: string
   chat: WorkspaceChat | null
@@ -26,6 +26,7 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
   onDraftPresence: (chatId: string, present: boolean) => void
   onConsumed: (blockId: string) => void
   onOpen: (hit: WorkspaceSearchHit) => void
+  onEvidenceUnavailable: (source: WorkspaceTextSource) => void
   onExpired: () => void
 }) {
   const { answerWorkspaceQuestion, submitWorkspaceTurn } = useWorkspaceSession().api
@@ -171,7 +172,7 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
         </div>
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       </form>
-      {chat ? <WorkspaceSavedTurns history={history} onOpen={onOpen} onRestore={question => {
+      {chat ? <WorkspaceSavedTurns history={history} onOpen={onOpen} onEvidenceUnavailable={onEvidenceUnavailable} onRestore={question => {
         if (draft.text || draft.status === "conflict" || pending) {
           setError("Your current draft is still in the editor. Review it before restoring a previous question.")
           return
@@ -213,11 +214,12 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
   )
 }
 
-export function WorkspaceSourceSearch({ accountId, notebookId, draftFlushRef, onOpen, onExpired }: {
+export function WorkspaceSourceSearch({ accountId, notebookId, draftFlushRef, onOpen, onEvidenceUnavailable, onExpired }: {
   accountId: string
   notebookId: string
   draftFlushRef: DraftFlushRef
   onOpen: (hit: WorkspaceSearchHit) => void
+  onEvidenceUnavailable: (source: WorkspaceTextSource) => void
   onExpired: () => void
 }) {
   const { searchWorkspaceSources } = useWorkspaceSession().api
@@ -285,7 +287,7 @@ export function WorkspaceSourceSearch({ accountId, notebookId, draftFlushRef, on
         </div>
       ) : null}
       {chat !== undefined ? (
-        <WorkspacePassageAnswer key={chat?.chat_id ?? "one-shot"} accountId={accountId} notebookId={notebookId} chat={chat} query={result?.query ?? ""} selected={result?.hits.filter(hit => selected.includes(evidenceId(hit))) ?? []} draftFlushRef={draftFlushRef} onDraftPresence={markDraft} onConsumed={blockId => setSelected(current => current.filter(id => id !== blockId))} onOpen={onOpen} onExpired={onExpired} />
+        <WorkspacePassageAnswer key={chat?.chat_id ?? "one-shot"} accountId={accountId} notebookId={notebookId} chat={chat} query={result?.query ?? ""} selected={result?.hits.filter(hit => selected.includes(evidenceId(hit))) ?? []} draftFlushRef={draftFlushRef} onDraftPresence={markDraft} onConsumed={blockId => setSelected(current => current.filter(id => id !== blockId))} onOpen={onOpen} onEvidenceUnavailable={onEvidenceUnavailable} onExpired={onExpired} />
       ) : null}
       {result?.hits.length ? (
         <ul className="divide-y border-y">

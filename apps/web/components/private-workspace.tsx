@@ -157,6 +157,13 @@ function NotebookSources({ notebook, pane, setPane, onExpired, galaxy, accountId
     setPane("sources")
   }
 
+  function closeWithdrawnPreview(source: WorkspaceTextSource) {
+    const matches = (candidate: SelectedSource | null) => candidate && "source_id" in candidate
+      && candidate.source_id === source.source_id && candidate.version_id === source.version_id
+    setSelected(current => matches(current) ? null : current)
+    setMatch(current => matches(current?.source ?? null) ? null : current)
+  }
+
   const preview = selectedVideo
     ? <SourcePreview key={match?.kind === "video" ? match.unit_id : selectedVideo.video_id} notebookId={notebook.notebook_id} source={selectedVideo} match={match?.kind === "video" ? match : null} onExpired={onExpired} />
     : selectedText
@@ -176,7 +183,7 @@ function NotebookSources({ notebook, pane, setPane, onExpired, galaxy, accountId
     >
       <div className="space-y-5">
         <h1 className="text-3xl font-semibold tracking-tight">{notebook.title}</h1>
-        <WorkspaceSourceSearch accountId={accountId} notebookId={notebook.notebook_id} draftFlushRef={draftFlushRef} onOpen={openMatch} onExpired={onExpired} />
+        <WorkspaceSourceSearch accountId={accountId} notebookId={notebook.notebook_id} draftFlushRef={draftFlushRef} onOpen={openMatch} onEvidenceUnavailable={closeWithdrawnPreview} onExpired={onExpired} />
         <WorkspaceSemanticSearch notebookId={notebook.notebook_id} onOpen={openMatch} onExpired={onExpired} />
         <WorkspaceDocuments notebookId={notebook.notebook_id} selectedId={selectedDocument?.source_id} onSelect={openSource} onExpired={onExpired} />
         <WorkspaceTextSources notebookId={notebook.notebook_id} selectedId={selectedText?.source_id} onSelect={openSource} onExpired={onExpired} />

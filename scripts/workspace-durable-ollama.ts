@@ -246,6 +246,23 @@ try {
   await until("stopped question restored with composer focus", () => tab.evaluate(`${field}?.value === ${JSON.stringify(recoveryQuestion)} && document.activeElement === ${field}`))
   assert.equal(recoveryDispatches, 2)
   console.log("PASS: offline/reconnect, mobile polling suspension, Stop and focus, refresh and Back/Forward, preserved and restored drafts, and explicit linked retry")
+
+  const savedCitation = `[...document.querySelectorAll('[aria-label="Saved conversation"] li button')]
+    .find(button => button.textContent.includes(${JSON.stringify(quote)}))`
+  await tab.evaluate(`${savedCitation}.click()`)
+  await until("the saved citation opens before withdrawal", () => tab.evaluate(`document.querySelector('mark')?.textContent === ${JSON.stringify(exactExcerpt)}`))
+  const erased = await fetch(`${apiOrigin}/_fixture/text${base}/${source.source_id}/${source.version_id}`, {
+    method: "DELETE", headers: { Authorization: `Bearer ${token}` },
+  })
+  assert.equal(erased.status, 204)
+  await tab.evaluate(`${savedCitation}.click()`)
+  await tab.visible("The pinned passage is unavailable.")
+  await until("withdrawal clears both the answer and the preview", () => tab.evaluate(`document.querySelector('mark') === null && !document.body.innerText.includes(${JSON.stringify(answer)})`))
+  await tab.command("Page.reload")
+  await tab.visible("The pinned passage is unavailable.")
+  assert.equal(await tab.evaluate(`document.querySelector('mark') === null && !document.body.innerText.includes(${JSON.stringify(quote)})`), true)
+  assert.equal(await tab.evaluate(`${field}?.value`), recoveryQuestion)
+  console.log("PASS: a withdrawn citation clears the cached answer and existing preview, stays unavailable after reload, and preserves the draft")
 } finally {
   release.resolve()
   releaseStopped.resolve()

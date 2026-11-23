@@ -18,3 +18,7 @@ access permits.
 
 **Permanent source deletion**:
 Erasing a source and removing or invalidating private content that depends on it.
+
+**Evidence withdrawal**:
+An accepted run loses access to evidence it depended on. Its answer and retained evidence
+become unavailable.

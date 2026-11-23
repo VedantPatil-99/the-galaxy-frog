@@ -396,9 +396,10 @@ async def test_notebook_ownership_change_cannot_reveal_an_existing_run_on_replay
 ) -> None:
     client, owners = workspace_http
     path, body = await _grounded_chat(client, _DURABLE_OWNER)
-    assert (
-        await client.post(f"{path}/turns", headers=_DURABLE_OWNER, json=body)
-    ).status_code == 202
+    accepted = await client.post(f"{path}/turns", headers=_DURABLE_OWNER, json=body)
+    historical = accepted.json()["run"]
+    assert accepted.status_code == 202
+    run_path = f"{path}/runs/{historical['run_id']}"
     other = {"authorization": "Bearer other-token"}
     assert (await client.get("/v1/workspace/session", headers=other)).status_code == 200
     engine = create_database_engine(Settings())
@@ -413,16 +414,47 @@ async def test_notebook_ownership_change_cannot_reveal_an_existing_run_on_replay
         await engine.dispose()
     assert (await client.get(f"{path}/turns", headers=other)).json()["turns"] == []
     assert (await client.get(f"{path}/turns", headers=_DURABLE_OWNER)).status_code == 404
+    assert (await client.get(run_path, headers=other)).status_code == 404
+    assert (await client.get(run_path, headers=_DURABLE_OWNER)).status_code == 404
     assert (await client.post(f"{path}/turns", headers=other, json=body)).status_code == 404
+    restored_notebook = create_database_engine(Settings())
+    try:
+        async with async_sessionmaker(restored_notebook).begin() as session:
+            await session.execute(
+                update(WorkspaceNotebookRow)
+                .where(WorkspaceNotebookRow.id == UUID(path.split("/")[4]))
+                .values(owner_id=owners["owner-token"])
+            )
+    finally:
+        await restored_notebook.dispose()
+    restored = await client.get(run_path, headers=_DURABLE_OWNER)
+    withdrawn = restored.json()["run"]
+    assert (withdrawn["status"], withdrawn["failure"]) == ("failed", "access_changed")
+    assert withdrawn["revision"] == historical["revision"] + 1
+    assert withdrawn["execution"]["possible_dispatch_at"] is None
+    assert withdrawn["answer"] is None and withdrawn["evidence"] is None
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "interruption", ["none", "before_dispatch", "lease_lost", "crash", "source_lost", "stop"]
+    "interruption",
+    [
+        "none",
+        "uncited",
+        "removed",
+        "before_dispatch",
+        "lease_lost",
+        "crash",
+        "source_lost",
+        "after_response",
+        "access_lost",
+        "stop",
+    ],
 )
 async def test_chat_worker_saves_one_validated_answer_while_the_provider_is_outside_the_transaction(
     workspace_http: tuple[httpx.AsyncClient, dict[str, UUID]],
     interruption: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     from galaxy_frog.adapters.generation.ollama import OllamaGenerationProvider
     from galaxy_frog.entrypoints.workspace_chat_worker import WorkspaceChatWorker
@@ -436,23 +468,33 @@ async def test_chat_worker_saves_one_validated_answer_while_the_provider_is_outs
         database_url=Settings().database_url, workspace_creator_emails=["owner@example.com"]
     )
     answer = '{"blocks":[{"text":"Ice moves downhill.","citations":[{"reference":"E1","quote":"Ice flows downhill."}]}]}'
+    if interruption == "uncited":
+        answer = '{"blocks":[]}'
     first_probe = True
+    dispatches = 0
 
     async def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal dispatches
+        dispatches += 1
         assert request.url.path == "/api/generate"
         assert b"Ice flows downhill." in request.content
-        entered.set()
-        await release.wait()
+        if interruption not in {"after_response", "access_lost"}:
+            entered.set()
+            await release.wait()
         return httpx.Response(
             200, json={"model": settings.generation_model, "done": True, "response": answer}
         )
 
     async def installed(_origin: str) -> dict[str, str]:
         nonlocal first_probe
-        if interruption == "before_dispatch" and first_probe:
-            first_probe = False
+        should_hold = (interruption == "before_dispatch" and first_probe) or (
+            interruption in {"after_response", "access_lost"} and not first_probe
+        )
+        if should_hold:
             entered.set()
             await release.wait()
+        if first_probe:
+            first_probe = False
         return {settings.generation_model: "test-model-digest"}
 
     engine = create_database_engine(settings)
@@ -494,13 +536,37 @@ async def test_chat_worker_saves_one_validated_answer_while_the_provider_is_outs
                         )
                     if interruption in {"lease_lost", "crash"}:
                         assert not await replacement.run_once()
-                if interruption == "source_lost":
-                    async with async_sessionmaker(engine).begin() as session:
-                        await session.execute(
-                            delete(WorkspaceTextSourceRow).where(
-                                WorkspaceTextSourceRow.id == UUID(queued["passage"]["source_id"])
-                            )
+                if interruption in {"source_lost", "after_response", "access_lost"}:
+                    source_id = UUID(queued["passage"]["source_id"])
+                    if interruption == "access_lost":
+                        destination = await client.post(
+                            "/v1/workspace/notebooks",
+                            headers=owner,
+                            json={"title": "New notebook scope"},
                         )
+                        assert destination.status_code == 201
+                        revoke = (
+                            update(WorkspaceTextSourceRow)
+                            .where(WorkspaceTextSourceRow.id == source_id)
+                            .values(notebook_id=UUID(destination.json()["notebook_id"]))
+                        )
+                    else:
+                        revoke = delete(WorkspaceTextSourceRow).where(
+                            WorkspaceTextSourceRow.id == source_id
+                        )
+                    async with async_sessionmaker(engine).begin() as session:
+                        await session.execute(revoke)
+                    withheld = (
+                        await client.get(f"{path}/runs/{active_run['run_id']}", headers=owner)
+                    ).json()["run"]
+                    failure = (
+                        "access_changed"
+                        if interruption == "access_lost"
+                        else "evidence_unavailable"
+                    )
+                    assert (withheld["status"], withheld["failure"]) == ("failed", failure)
+                    assert withheld["revision"] == active_run["revision"] + 1
+                    assert withheld["answer"] is None and withheld["evidence"] is None
                 if interruption == "stop":
                     stopped = await client.post(
                         f"{path}/runs/{active_run['run_id']}/stop", headers=owner
@@ -519,12 +585,22 @@ async def test_chat_worker_saves_one_validated_answer_while_the_provider_is_outs
     saved = (await client.get(f"{path}/turns", headers=owner)).json()["turns"][0]
     assert saved["turn_id"] == queued["turn_id"]
     assert saved["run"]["run_id"] == queued["run"]["run_id"]
-    if interruption in {"lease_lost", "crash", "source_lost", "stop"}:
+    assert dispatches == 1
+    if interruption in {
+        "lease_lost",
+        "crash",
+        "source_lost",
+        "after_response",
+        "access_lost",
+        "stop",
+    }:
         result = saved["run"]
         expected = {
             "lease_lost": ("uncertain", "dispatch_unknown"),
             "crash": ("uncertain", "dispatch_unknown"),
             "source_lost": ("failed", "evidence_unavailable"),
+            "after_response": ("failed", "evidence_unavailable"),
+            "access_lost": ("failed", "access_changed"),
             "stop": ("stopped", None),
         }[interruption]
         assert (result["status"], result["failure"]) == expected
@@ -533,9 +609,12 @@ async def test_chat_worker_saves_one_validated_answer_while_the_provider_is_outs
     assert saved["run"]["status"] == "completed"
     completed_first = await client.post(f"{path}/runs/{saved['run']['run_id']}/stop", headers=owner)
     assert completed_first.json() == saved
-    assert saved["run"]["answer"]["blocks"][0]["citations"] == [
-        {"reference": "E1", "quote": "Ice flows downhill."}
-    ]
+    if interruption == "uncited":
+        assert saved["run"]["answer"]["blocks"] == []
+    else:
+        assert saved["run"]["answer"]["blocks"][0]["citations"] == [
+            {"reference": "E1", "quote": "Ice flows downhill."}
+        ]
     evidence = saved["run"]["evidence"]
     assert (evidence["start_char"], evidence["end_char"], evidence["excerpt"]) == (
         0,
@@ -548,6 +627,86 @@ async def test_chat_worker_saves_one_validated_answer_while_the_provider_is_outs
         "text": "Next question",
         "revision": 3,
     }
+    notebook_path = path.split("/chats/")[0]
+    pin = saved["passage"]
+    source_path = f"{notebook_path}/text-sources/{pin['source_id']}/versions/{pin['version_id']}"
+    if interruption == "none":
+        replacement = await client.post(
+            f"{notebook_path}/text-sources",
+            headers=owner,
+            json={"title": "Field notes", "format": "plain", "text": "The glacier retreated."},
+        )
+        assert replacement.status_code == 200
+        replacement_source = replacement.json()
+        assert replacement_source["version_id"] != pin["version_id"]
+        for guessed_pin in (
+            {**pin, "version_id": replacement_source["version_id"]},
+            {**pin, "block_id": str(uuid4())},
+        ):
+            denied = await client.post(
+                f"{path}/turns",
+                headers=owner,
+                json={
+                    **body,
+                    "submission_key": str(uuid4()),
+                    "draft_revision": 3,
+                    "question": "Next question",
+                    "passage": guessed_pin,
+                },
+            )
+            assert (denied.status_code, denied.json()["error"]["code"]) == (
+                409,
+                "WORKSPACE_EVIDENCE_SELECTION_STALE",
+            )
+        assert (
+            await client.get(f"{path}/runs/{saved['run']['run_id']}", headers=owner)
+        ).json() == saved
+        wrong_notebook, _ = await _grounded_chat(client, owner)
+        wrong_source_scope = source_path.replace(notebook_path, wrong_notebook.split("/chats/")[0])
+        for scope, identity in (
+            (source_path, {"authorization": "Bearer other-token"}),
+            (wrong_source_scope, owner),
+        ):
+            denied = await client.get(scope, headers=identity)
+            assert denied.status_code == 404
+            assert "Ice flows downhill." not in denied.text
+    if interruption == "removed":
+        removed_source = create_database_engine(settings)
+        try:
+            async with async_sessionmaker(removed_source).begin() as session:
+                await session.execute(
+                    text(
+                        "UPDATE workspace_text_sources SET removed_at = clock_timestamp() WHERE id = :id"
+                    ),
+                    {"id": UUID(pin["source_id"])},
+                )
+        finally:
+            await removed_source.dispose()
+        assert (await client.get(f"{notebook_path}/text-sources", headers=owner)).json()[
+            "sources"
+        ] == []
+        assert (
+            await client.post(f"{notebook_path}/search", headers=owner, json={"query": "downhill"})
+        ).json()["hits"] == []
+        assert (await client.get(source_path, headers=owner)).json()[
+            "text"
+        ] == "Ice flows downhill."
+        assert (await client.post(f"{path}/turns", headers=owner, json=body)).json() == saved
+        denied = await client.post(
+            f"{path}/turns",
+            headers=owner,
+            json={
+                **body,
+                "submission_key": str(uuid4()),
+                "draft_revision": 3,
+                "question": "Next question",
+            },
+        )
+        assert (denied.status_code, denied.json()["error"]["code"]) == (
+            409,
+            "WORKSPACE_EVIDENCE_SELECTION_STALE",
+        )
+        return
     erased_test_source = create_database_engine(settings)
     try:
         async with async_sessionmaker(erased_test_source).begin() as session:
@@ -558,9 +717,31 @@ async def test_chat_worker_saves_one_validated_answer_while_the_provider_is_outs
             )
     finally:
         await erased_test_source.dispose()
-    withdrawn = (await client.get(f"{path}/turns", headers=owner)).json()["turns"][0]["run"]
+    run_path = f"{path}/runs/{saved['run']['run_id']}"
+    direct = await client.get(run_path, headers=owner)
+    assert direct.status_code == 200
+    assert direct.headers["cache-control"] == "no-store"
+    withdrawn = direct.json()["run"]
     assert (withdrawn["status"], withdrawn["failure"]) == ("failed", "evidence_unavailable")
     assert withdrawn["answer"] is None and withdrawn["evidence"] is None
+    assert withdrawn["revision"] == saved["run"]["revision"] + 1
+    assert withdrawn["execution"] == saved["run"]["execution"]
+    history = await client.get(f"{path}/turns", headers=owner)
+    assert history.json()["turns"] == [direct.json()]
+    replay = await client.post(f"{path}/turns", headers=owner, json=body)
+    assert (replay.status_code, replay.json()) == (202, direct.json())
+    for scope, identity in (
+        (source_path, owner),
+        (source_path, {"authorization": "Bearer other-token"}),
+        (source_path, {"authorization": "Bearer former-owner-token"}),
+        (source_path.replace(pin["source_id"], str(uuid4())), owner),
+    ):
+        unavailable = await client.get(scope, headers=identity)
+        assert unavailable.status_code in (403, 404)
+        assert unavailable.headers["cache-control"] == "no-store"
+        assert "Ice flows downhill." not in unavailable.text
+    assert "Ice flows downhill." not in direct.text + history.text + replay.text
+    assert "Ice flows downhill." not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -655,7 +836,7 @@ async def test_chat_worker_surfaces_fail_closed_outcomes_without_replaying(
                 base_url=settings.ollama_base_url, model=settings.generation_model, client=transport
             )
             worker = WorkspaceChatWorker(settings, sessions, provider, installed)
-            assert await worker.run_once()
+            assert await worker.run_once() is (scenario != "missing")
             assert not await worker.run_once()
     finally:
         await engine.dispose()
@@ -664,6 +845,9 @@ async def test_chat_worker_surfaces_fail_closed_outcomes_without_replaying(
     outcome = reopened.json()["turns"][0]["run"]
     assert (outcome["status"], outcome["failure"]) == (status, failure)
     assert outcome["answer"] is None and outcome["evidence"] is None
+    if scenario == "missing":
+        assert outcome["execution"] == {"claims": 0, "possible_dispatch_at": None}
+        assert outcome["revision"] == accepted.json()["run"]["revision"] + 1
     assert "Private transport diagnostics" not in reopened.text
     assert dispatches == int(scenario in {"lost", "forged", "revision_changed"})
     replay = await client.post(f"{path}/turns", headers=owner, json=body)
