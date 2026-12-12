@@ -76,7 +76,10 @@ class WorkspaceTextRepository:
                 spans=[[start, end] for start, end in prepared.spans],
                 created_at=datetime.now(UTC),
             )
-            .on_conflict_do_nothing(constraint="uq_workspace_text_paste")
+            .on_conflict_do_nothing(
+                index_elements=["notebook_id", "title", "format", "content_sha256"],
+                index_where=WorkspaceTextSourceRow.removed_at.is_(None),
+            )
             .returning(WorkspaceTextSourceRow)
         )
         if row is None:
@@ -87,6 +90,7 @@ class WorkspaceTextRepository:
                         WorkspaceTextSourceRow.title == draft.title,
                         WorkspaceTextSourceRow.format == draft.format,
                         WorkspaceTextSourceRow.content_sha256 == prepared.content_sha256,
+                        WorkspaceTextSourceRow.removed_at.is_(None),
                     )
                 )
             ).one()

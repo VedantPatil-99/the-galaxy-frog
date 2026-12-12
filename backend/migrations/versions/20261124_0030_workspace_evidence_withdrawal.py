@@ -13,6 +13,14 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.add_column("workspace_text_sources", sa.Column("removed_at", sa.DateTime(timezone=True)))
+    op.drop_constraint("uq_workspace_text_paste", "workspace_text_sources", type_="unique")
+    op.create_index(
+        "uq_workspace_text_paste",
+        "workspace_text_sources",
+        ["notebook_id", "title", "format", "content_sha256"],
+        unique=True,
+        postgresql_where=sa.text("removed_at IS NULL"),
+    )
     op.execute("""
         CREATE INDEX ix_workspace_turn_pasted_text_dependency ON workspace_chat_turns
             ((pin ->> 'source_id'), (pin ->> 'version_id'))
@@ -106,4 +114,10 @@ def downgrade() -> None:
     op.execute("DROP TRIGGER workspace_pasted_text_deleted ON workspace_text_sources")
     op.execute("DROP FUNCTION workspace_withdraw_dependent_runs()")
     op.drop_index("ix_workspace_turn_pasted_text_dependency", table_name="workspace_chat_turns")
+    op.drop_index("uq_workspace_text_paste", table_name="workspace_text_sources")
+    op.create_unique_constraint(
+        "uq_workspace_text_paste",
+        "workspace_text_sources",
+        ["notebook_id", "title", "format", "content_sha256"],
+    )
     op.drop_column("workspace_text_sources", "removed_at")
