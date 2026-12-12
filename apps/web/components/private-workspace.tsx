@@ -1,11 +1,13 @@
 "use client"
 
+import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft"
 import { BookOpenIcon } from "@phosphor-icons/react/dist/csr/BookOpen"
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus"
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Disclosure } from "@/components/ui/disclosure"
+import type { CitationInspectOrigin } from "@/components/workspace-saved-turns"
 import { WorkspaceShell, type WorkspacePane } from "@/components/workspace-shell"
 import { workspaceAuthAction } from "@/components/workspace-sign-in"
 import { WorkspaceDocumentPreview, WorkspaceDocuments } from "@/components/workspace-documents"
@@ -38,44 +40,61 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : "Something went wrong. Try again."
 }
 
-function SourcePreview({ notebookId, source, match, onExpired }: {
+export interface PreviewFocus {
+  count: number
+  preventScroll: boolean
+}
+
+function SourcePreview({ notebookId, source, match, focusTrigger, onExpired }: {
   notebookId: string
   source: WorkspaceSource
   match: Extract<WorkspaceSearchHit, { kind: "video" }> | null
+  focusTrigger?: PreviewFocus
   onExpired: () => void
 }) {
-  const { getOwnedTranscript } = useWorkspaceSession().api
+  const session = useWorkspaceSession()
+  const { getOwnedTranscript } = session.api
   const heading = useRef<HTMLHeadingElement>(null)
   const [transcript, setTranscript] = useState<WorkspaceTranscript | null>(null)
-  const [seek, setSeek] = useState(match?.start_ms ?? 0)
+  const seekKey = `${source.video_id}:${match?.start_ms ?? 0}:${focusTrigger?.count ?? 0}`
+  const [seekState, setSeekState] = useState<{ key: string; value: number }>({ key: seekKey, value: match?.start_ms ?? 0 })
+  const seek = seekState.key === seekKey ? seekState.value : (match?.start_ms ?? 0)
   const [error, setError] = useState("")
   const [attempt, setAttempt] = useState(0)
   const src = youtubePreview(source, seek)
 
   useEffect(() => {
-    if (match) heading.current?.focus({ preventScroll: true })
-  }, [match])
+    if (!focusTrigger?.count) return
+    const preventScroll = focusTrigger.preventScroll
+    const frame = window.requestAnimationFrame(() => {
+      if (heading.current?.getClientRects().length) heading.current.focus({ preventScroll })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [focusTrigger])
 
   useEffect(() => {
     const request = new AbortController()
     void getOwnedTranscript(notebookId, source.video_id, request.signal).then(data => {
-      if (!request.signal.aborted) setTranscript(data)
+      if (request.signal.aborted || !session.isCurrent()) return
+      setError("")
+      setTranscript(data)
     }).catch((caught: unknown) => {
-      if (request.signal.aborted) return
+      if (request.signal.aborted || !session.isCurrent()) return
+      setTranscript(null)
       if (caught instanceof ApiClientError && caught.status === 401) onExpired()
       else setError(errorText(caught))
     })
     return () => request.abort()
-  }, [attempt, getOwnedTranscript, notebookId, onExpired, source.video_id])
+  }, [attempt, getOwnedTranscript, notebookId, onExpired, session, source.video_id])
 
   return (
     <div className="space-y-4">
       <div>
-        <h2 ref={heading} tabIndex={-1} className="text-xl font-semibold">{source.title}</h2>
+        <h2 ref={heading} tabIndex={-1} className="rounded text-xl font-semibold focus-visible:outline-2 focus-visible:outline-ring">{source.title}</h2>
         <p className="mt-1 text-sm text-muted-foreground">{timestamp(source.duration_ms)} · {source.source_kind === "youtube" ? "YouTube" : "Video"}</p>
       </div>
       {src ? <iframe className="aspect-video w-full rounded-lg bg-black" title={`Preview of ${source.title}`} src={src} allowFullScreen /> : null}
-      {match ? <div className="border-s-2 border-primary ps-3">
+      {match && transcript && !error ? <div className="border-s-2 border-primary ps-3">
         <p className="text-xs tabular-nums text-muted-foreground">{timestamp(match.start_ms)}–{timestamp(match.end_ms)}</p>
         <p className="text-sm leading-6 whitespace-pre-wrap wrap-anywhere">{match.text}</p>
       </div> : null}
@@ -90,7 +109,7 @@ function SourcePreview({ notebookId, source, match, onExpired }: {
             {transcript.cues.map(cue => (
               <li key={cue.cue_id} className="space-y-1 px-2 py-2.5">
                 {src ? (
-                  <Button type="button" variant="secondary" className="min-h-11 font-mono" onClick={() => setSeek(cue.start_ms)}>{timestamp(cue.start_ms)}–{timestamp(cue.end_ms)}</Button>
+                  <Button type="button" variant="secondary" className="min-h-11 font-mono" onClick={() => setSeekState({ key: seekKey, value: cue.start_ms })}>{timestamp(cue.start_ms)}–{timestamp(cue.end_ms)}</Button>
                 ) : <p className="font-mono text-xs text-primary">{timestamp(cue.start_ms)}–{timestamp(cue.end_ms)}</p>}
                 <p className="text-sm leading-6">{cue.text}</p>
                 <p className="text-xs text-muted-foreground">{cue.origin === "asr" ? "Speech transcript" : `${cue.caption_kind ?? "Source"} caption`}</p>
@@ -120,9 +139,25 @@ function NotebookSources({ notebook, pane, setPane, onExpired, galaxy, accountId
   const [nextAfter, setNextAfter] = useState<string | null>(null)
   const [selected, setSelected] = useState<SelectedSource | null>(null)
   const [match, setMatch] = useState<WorkspaceSearchHit | null>(null)
+  const [inspectOrigin, setInspectOrigin] = useState<(CitationInspectOrigin & { scrollX: number; scrollY: number }) | null>(null)
+  const [previewFocus, setPreviewFocus] = useState<PreviewFocus>({ count: 0, preventScroll: true })
+  const returnFrames = useRef<number[]>([])
+  const notebookHeadingId = "workspace-notebook-heading"
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [attempt, setAttempt] = useState(0)
+
+  function cancelReturnFrames() {
+    for (const id of returnFrames.current) window.cancelAnimationFrame(id)
+    returnFrames.current = []
+  }
+
+  const clearInspectOrigin = useCallback(() => {
+    cancelReturnFrames()
+    setInspectOrigin(null)
+  }, [])
+
+  useEffect(() => () => cancelReturnFrames(), [])
 
   useEffect(() => {
     const request = new AbortController()
@@ -146,44 +181,112 @@ function NotebookSources({ notebook, pane, setPane, onExpired, galaxy, accountId
   const selectedDocument = selected && "filename" in selected ? selected : null
 
   function openSource(source: SelectedSource) {
+    cancelReturnFrames()
     setMatch(null)
+    setInspectOrigin(null)
+    setPreviewFocus(current => ({ count: current.count + 1, preventScroll: true }))
     setSelected(source)
     setPane("sources")
   }
 
-  function openMatch(hit: WorkspaceSearchHit) {
+  function openMatch(hit: WorkspaceSearchHit, origin?: CitationInspectOrigin) {
+    cancelReturnFrames()
+    const scrollX = typeof window !== "undefined" ? window.scrollX : 0
+    const scrollY = typeof window !== "undefined" ? window.scrollY : 0
     setMatch(hit)
     setSelected(hit.source)
+    setInspectOrigin(origin ? { ...origin, scrollX, scrollY } : null)
+    setPreviewFocus(current => ({ count: current.count + 1, preventScroll: !origin }))
     setPane("sources")
+  }
+
+  function returnToAnswer() {
+    const saved = inspectOrigin
+    cancelReturnFrames()
+    setInspectOrigin(null)
+    if (pane !== "work") setPane("work")
+    if (!saved || typeof window === "undefined") return
+    const first = window.requestAnimationFrame(() => {
+      const second = window.requestAnimationFrame(() => {
+        returnFrames.current = []
+        window.scrollTo(saved.scrollX, saved.scrollY)
+        const candidates = [saved.invokerId, ...(saved.fallbackIds ?? []), notebookHeadingId].filter((id): id is string => Boolean(id))
+        const target = candidates.map(id => document.getElementById(id)).find(node => node && node.getClientRects().length > 0)
+        if (target) {
+          target.focus({ preventScroll: true })
+          const rect = target.getBoundingClientRect()
+          if (rect.top < 0 || rect.bottom > window.innerHeight) {
+            target.scrollIntoView({ block: "nearest" })
+          }
+        }
+      })
+      returnFrames.current = [second]
+    })
+    returnFrames.current = [first]
+  }
+
+  function handlePaneChange(nextPane: WorkspacePane) {
+    if (nextPane === "work" && inspectOrigin) {
+      returnToAnswer()
+      return
+    }
+    setPane(nextPane)
   }
 
   function closeWithdrawnPreview(source: WorkspaceTextSource) {
     const matches = (candidate: SelectedSource | null) => candidate && "source_id" in candidate
       && candidate.source_id === source.source_id && candidate.version_id === source.version_id
+    const matchesOrigin = matches(selected)
+      || matches(match?.source ?? null)
+      || (inspectOrigin?.sourceId === source.source_id && inspectOrigin?.versionId === source.version_id)
     setSelected(current => matches(current) ? null : current)
     setMatch(current => matches(current?.source ?? null) ? null : current)
+    if (matchesOrigin) {
+      setInspectOrigin(current => current ? { ...current, label: undefined } : null)
+    }
   }
 
-  const preview = selectedVideo
-    ? <SourcePreview key={match?.kind === "video" ? match.unit_id : selectedVideo.video_id} notebookId={notebook.notebook_id} source={selectedVideo} match={match?.kind === "video" ? match : null} onExpired={onExpired} />
+  const previewBody = selectedVideo
+    ? <SourcePreview key={match?.kind === "video" ? match.unit_id : selectedVideo.video_id} notebookId={notebook.notebook_id} source={selectedVideo} match={match?.kind === "video" ? match : null} focusTrigger={previewFocus} onExpired={onExpired} />
     : selectedText
-      ? <WorkspaceTextPreview key={match?.kind === "text" ? match.block.block_id : selectedText.version_id} notebookId={notebook.notebook_id} source={selectedText} matchBlock={match?.kind === "text" ? match.block : undefined} onExpired={onExpired} />
+      ? <WorkspaceTextPreview key={match?.kind === "text" ? match.block.block_id : selectedText.version_id} notebookId={notebook.notebook_id} source={selectedText} matchBlock={match?.kind === "text" ? match.block : undefined} focusTrigger={previewFocus} onExpired={onExpired} />
       : selectedDocument
-        ? <WorkspaceDocumentPreview key={match?.kind === "document" || match?.kind === "page_ocr" ? match.block.block_id : selectedDocument.version_id} notebookId={notebook.notebook_id} source={selectedDocument} match={match?.kind === "document" || match?.kind === "page_ocr" ? match : undefined} onExpired={onExpired} />
+        ? <WorkspaceDocumentPreview key={match?.kind === "document" || match?.kind === "page_ocr" ? match.block.block_id : selectedDocument.version_id} notebookId={notebook.notebook_id} source={selectedDocument} match={match?.kind === "document" || match?.kind === "page_ocr" ? match : undefined} focusTrigger={previewFocus} onExpired={onExpired} />
         : <p className="text-sm text-muted-foreground">{loading ? "Loading sources…" : "Select a source in the workspace to preview it here."}</p>
+
+  const preview = (
+    <div onKeyDown={event => {
+      if (event.key === "Escape" && inspectOrigin && !event.defaultPrevented) {
+        event.preventDefault()
+        returnToAnswer()
+      }
+    }}>
+      {inspectOrigin ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+          <p className="min-w-0 truncate text-xs text-muted-foreground">
+            {inspectOrigin.label ? `Inspecting · ${inspectOrigin.label}` : "Evidence unavailable"}
+          </p>
+          <Button type="button" variant="outline" className="min-h-11 gap-1.5" onClick={returnToAnswer}>
+            <ArrowLeftIcon aria-hidden="true" /> Return to answer
+          </Button>
+        </div>
+      ) : null}
+      {previewBody}
+    </div>
+  )
 
   return (
     <WorkspaceShell
       title={notebook.title}
       pane={pane}
-      onPaneChange={setPane}
+      onPaneChange={handlePaneChange}
       galaxy={galaxy}
       preferenceKey={accountId}
       sources={preview}
     >
       <div className="space-y-5">
-        <h1 className="text-3xl font-semibold tracking-tight">{notebook.title}</h1>
-        <WorkspaceSourceSearch accountId={accountId} notebookId={notebook.notebook_id} draftFlushRef={draftFlushRef} onOpen={openMatch} onEvidenceUnavailable={closeWithdrawnPreview} onExpired={onExpired} />
+        <h1 id={notebookHeadingId} tabIndex={-1} className="rounded text-3xl font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-ring">{notebook.title}</h1>
+        <WorkspaceSourceSearch accountId={accountId} notebookId={notebook.notebook_id} draftFlushRef={draftFlushRef} onOpen={openMatch} onEvidenceUnavailable={closeWithdrawnPreview} onChatChange={clearInspectOrigin} onExpired={onExpired} />
         <WorkspaceSemanticSearch notebookId={notebook.notebook_id} onOpen={openMatch} onExpired={onExpired} />
         <WorkspaceDocuments notebookId={notebook.notebook_id} selectedId={selectedDocument?.source_id} onSelect={openSource} onExpired={onExpired} />
         <WorkspaceTextSources notebookId={notebook.notebook_id} selectedId={selectedText?.source_id} onSelect={openSource} onExpired={onExpired} />
