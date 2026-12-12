@@ -83,6 +83,11 @@ class WorkspaceChatTurnRow(Base):
         UniqueConstraint("chat_id", "submission_key", name="uq_workspace_turn_submission"),
         UniqueConstraint("chat_id", "sequence", name="uq_workspace_turn_sequence"),
         UniqueConstraint("chat_id", "id", name="uq_workspace_turn_chat_id"),
+        Index(
+            "ix_workspace_turn_pasted_text_dependency",
+            text("(pin ->> 'source_id')"),
+            text("(pin ->> 'version_id')"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -164,9 +169,10 @@ async def load_pinned_evidence(
     pin: WorkspacePassagePin,
     *,
     lock: bool = False,
+    for_retrieval: bool = False,
 ) -> tuple[WorkspaceRunEvidence, str]:
     version = await WorkspaceTextRepository(session).get_version(
-        owner_id, notebook_id, pin.source_id, pin.version_id, lock=lock
+        owner_id, notebook_id, pin.source_id, pin.version_id, lock=lock, for_retrieval=for_retrieval
     )
     block = next((block for block in version.blocks if block.block_id == pin.block_id), None)
     if block is None:
@@ -295,7 +301,12 @@ class WorkspaceRunRepository:
         ):
             raise WorkspaceActiveRun
         _, digest = await load_pinned_evidence(
-            self.session, self.identity.account_id, self.notebook_id, body.passage, lock=True
+            self.session,
+            self.identity.account_id,
+            self.notebook_id,
+            body.passage,
+            lock=True,
+            for_retrieval=True,
         )
         if retry_source is not None and digest != retry_source[1]:
             raise WorkspaceTextNotFound
@@ -394,7 +405,7 @@ class WorkspaceRunRepository:
         if run.answer is not None and run.evidence is not None:
             try:
                 current, digest = await load_pinned_evidence(
-                    self.session, self.identity.account_id, self.notebook_id, pin, lock=True
+                    self.session, self.identity.account_id, self.notebook_id, pin
                 )
             except WorkspaceTextNotFound:
                 digest = None

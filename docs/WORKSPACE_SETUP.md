@@ -338,6 +338,27 @@ starts a linked attempt using the original pinned passage, with current authoriz
 and the original model configuration. **Restore question** uses an empty editor and the
 existing revisioned draft save path. It preserves a newer draft. [Verification](WORKSPACE_MEASUREMENTS.md#w42-stop-and-run-recovery)
 
+## W4.2 Evidence provenance and withdrawal
+
+Pause the existing workspace workers and drain mutation traffic before applying
+`20261124_0030` on top of `20261123_0028` and `20261124_0029`. Start the matching
+API and worker before serving the matching web build. Migration 0030 adds the source-removal
+signal and transactional withdrawal hooks. It also scrubs run payloads whose source is already
+missing or whose notebook changed owner. Treat withdrawn content as irreversible across rollback
+and keep the migration installed while the application uses its guarantees.
+
+The trusted database lifecycle signals for a pasted-text version are `removed_at` for
+removal, and deletion or a notebook scope change for withdrawal. Keep normal workspace RLS and
+the existing FastAPI database role. A removal hides the version from discovery and new runs while
+authorized historical reads remain available. Deletion and access loss clear dependent chat
+answers and stored excerpts, including in-flight runs. An already dispatched Ollama request may
+have seen the input. Keep invitation settings coordinated across API and worker. An admission
+grant remains bounded by the existing access token and time limit.
+
+There is no user-facing permanent deletion control in this packet. Hosted rollout requires
+verifying the deployment database, role permissions, migrations, and coordinated releases.
+[Verification](WORKSPACE_MEASUREMENTS.md#w42-evidence-provenance-and-withdrawal)
+
 ## Application dependencies
 
 The [web package manifest](../apps/web/package.json) and Bun lockfile include the later-phase libraries below. Add feature-specific extensions and adapters in the packets that use them.

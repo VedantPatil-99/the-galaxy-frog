@@ -5,15 +5,19 @@ import os
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import httpx
 from fastapi import FastAPI, Request, Response
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.test_workspace_auth import AUTH_URL, KEY, auth_settings
 
 from galaxy_frog.adapters.workspace_auth import SupabaseIdentityVerifier
 from galaxy_frog.api.app import create_app
 from galaxy_frog.api.workspace_auth import get_workspace_identity_verifier
+from galaxy_frog.db.workspace import WorkspaceNotebookRow
+from galaxy_frog.db.workspace_text import WorkspaceTextSourceRow
 from galaxy_frog.entrypoints.workspace_chat_worker import run_workspace_chat_worker
 
 database = os.environ["DATABASE_URL"]
@@ -30,6 +34,30 @@ settings = auth_settings(
 app = create_app(settings)
 app_lifespan = app.router.lifespan_context
 _drop_next_acknowledgement = True
+
+
+@app.delete("/_fixture/text/{notebook_id}/{source_id}/{version_id}")
+async def erase_fixture_text(
+    notebook_id: UUID, source_id: UUID, version_id: UUID, request: Request
+) -> Response:
+    if request.headers.get("authorization") != f"Bearer {os.environ['WORKSPACE_BROWSER_TOKEN']}":
+        return Response(status_code=404)
+    fixture_owner = UUID(os.environ["WORKSPACE_BROWSER_ACCOUNT"])
+    notebook = select(WorkspaceNotebookRow.id).where(
+        WorkspaceNotebookRow.id == notebook_id, WorkspaceNotebookRow.owner_id == fixture_owner
+    )
+    engine: AsyncEngine = request.app.state.database_engine
+    async with async_sessionmaker(engine).begin() as session:
+        erased = await session.scalar(
+            delete(WorkspaceTextSourceRow)
+            .where(
+                WorkspaceTextSourceRow.id == source_id,
+                WorkspaceTextSourceRow.version_id == version_id,
+                WorkspaceTextSourceRow.notebook_id.in_(notebook),
+            )
+            .returning(WorkspaceTextSourceRow.id)
+        )
+    return Response(status_code=204 if erased is not None else 404)
 
 
 @app.middleware("http")

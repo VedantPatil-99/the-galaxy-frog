@@ -20,7 +20,7 @@ _SECTIONS = """
         SELECT 'text' AS kind, s.id AS source_id, s.version_id, 1 AS section_number,
             s.text AS content, s.spans
         FROM workspace_text_sources s JOIN owned o ON o.id = s.notebook_id
-        WHERE true {text_filter}
+        WHERE s.removed_at IS NULL {text_filter}
         UNION ALL
         SELECT 'document', d.id, d.version_id, CAST(p.number AS int),
             p.section ->> 'text', p.section -> 'spans'

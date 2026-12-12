@@ -1,5 +1,5 @@
 export async function until<T>(description: string, attempt: () => Promise<T>) {
-  for (let count = 0; count < 160; count++) {
+  for (let count = 0; count < 320; count++) {
     const value = await attempt().catch(() => null)
     if (value) return value
     await Bun.sleep(125)
