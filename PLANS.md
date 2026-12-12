@@ -863,9 +863,11 @@ See [the workspace plan](docs/WORKSPACE_REDESIGN_PLAN.md),
     - [#30](https://github.com/VedantPatil-99/the-galaxy-frog/issues/30) delivered Stop,
       reconnect, and bounded worker recovery for the same local path. See the
       [verification](docs/WORKSPACE_MEASUREMENTS.md#w42-stop-and-run-recovery).
-    - [#31](https://github.com/VedantPatil-99/the-galaxy-frog/issues/31) enforces the
-      original pasted-text dependency and withdraws affected run content on deletion or
-      access loss. See the [verification](docs/WORKSPACE_MEASUREMENTS.md#w42-evidence-provenance-and-withdrawal).
+    - [#31](https://github.com/VedantPatil-99/the-galaxy-frog/issues/31) verified
+      pasted-text provenance pinning, soft-removal exclusion, and fail-closed
+      dependency withdrawal on deletion or access loss (including re-pasting removed
+      text and preview visibility revalidation). See the
+      [verification](docs/WORKSPACE_MEASUREMENTS.md#w42-evidence-provenance-and-withdrawal).
   - [ ] W4.3 — Chat groups and organization, branching, and answer revisions.
   - [ ] W4.4 — Bounded context summaries and chat workflow acceptance.
 - [ ] W5 — Frog Memory with provenance, retention, and deletion.
@@ -874,7 +876,7 @@ See [the workspace plan](docs/WORKSPACE_REDESIGN_PLAN.md),
 - [ ] W8 — Sharing, revocation, usage limits, and hosted beta.
 - [ ] W9 — Public release checks for capacity, abuse, email delivery, accessibility, and recovery.
 
-W3 and W4.1, including draft recovery and chat navigation, passed locally. W4.2 is next.
+W3 and W4.1, including draft recovery and chat navigation, passed locally. W4.2 is in progress; Issues #28–#31 are complete and #32–#38 remain open.
 Record measurements as each packet is implemented and tested in
 [Workspace measurements](docs/WORKSPACE_MEASUREMENTS.md).
 The user confirmed W2 live browser acceptance on 2026-11-22. The separate Supabase project

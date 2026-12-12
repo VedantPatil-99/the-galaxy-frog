@@ -432,3 +432,19 @@ The fixture also reran the W4.2 Stop/reconnect and quick-question paths. A separ
 two-account, two-tab browser fixture passed. Both browser fixtures used the local stack
 and synthetic Auth. Run `bun scripts/workspace-durable-ollama.ts` with a migrated disposable
 loopback database and a production web build.
+
+Follow-up hardening and local verification (2026-12-12, Windows 11, PostgreSQL 17 on `127.0.0.1`):
+migration `20261124_0030` converts `uq_workspace_text_paste` to a partial unique index
+`WHERE removed_at IS NULL` so re-pasting previously removed text creates a fresh active version
+without un-removing old pins, and passed `upgrade` / `downgrade` / `upgrade` on PostgreSQL.
+Integration and frontend checks also verified unsupported PDF/video pin rejection (`409
+WORKSPACE_EVIDENCE_SELECTION_STALE`), post-removal retry and `/semantic-index` exclusion, forged
+citation locator rejection (`answer_unverified`), `1,200`-char excerpt truncation, mid-run auth
+expiry fail-closed, post-completion tampered evidence/pin readback fail-closed, guessed `run_id`
+and cross-account retry refusal (`404`), and `WorkspaceTextPreview` revalidation when hidden panes
+become visible. Full local checks after the final edit: `bun run contracts:check`, `bun run lint`,
+`bun run format:check`, `pyright` (0 errors), `next typegen` + `tsc --noEmit`, `bun run test:web`
+(69 passed across 17 files), `next build` (12 static routes), backend `pytest` with
+`RUN_DATABASE_INTEGRATION=1` (1,717 passed, 4 optional provider skips, 100.00% statement/branch
+coverage across 11,711 statements and 2,674 branches in 94.76s), `bun
+scripts/workspace-durable-ollama.ts`, and `bun scripts/workspace-account-isolation.ts`.
