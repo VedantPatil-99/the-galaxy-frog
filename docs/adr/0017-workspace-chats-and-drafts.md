@@ -38,3 +38,48 @@ and unmounts the previous workspace. The browser validates account ownership bef
 restoring chat or notebook navigation. Local recovery copies still use the verified
 account, notebook and chat so the same owner can recover unsynced text after signing
 back in. See [ADR 0010](0010-private-workspace-auth.md#w41-browser-account-changes).
+
+## W4.2 first saved answer
+
+A named chat can submit a saved draft with exactly one pasted-text source, version and
+block. PostgreSQL serializes admissions per chat and enforces one active run. It stores
+the ordered turn and queued run together with the model policy and a digest of the
+validated passage, then clears only the accepted draft revision. An exact replay returns
+the original turn and run. It never clears a later draft. A browser tab keeps an
+unconfirmed submission briefly, scoped to the verified owner, notebook and chat.
+
+The workspace worker freezes the exact excerpt and commits a possible-dispatch marker
+before sending the question and excerpt to loopback Ollama. The worker uses an
+admission grant capped at ten minutes and the verified access token's expiry. It checks
+current worker Auth configuration, the creator allowlist, notebook ownership and evidence
+before dispatch and publication. No bearer is persisted. The grant can outlive browser
+sign-out until its expiry. Operators apply invitation changes to both API and worker.
+[Supabase session semantics](https://supabase.com/docs/guides/auth/sessions)
+
+The result stores only validated blocks and exact citation quotes. History withholds the
+answer if the original version or passage is unavailable. Missing input, invalid output,
+and uncertain dispatch are visible. An uncertain dispatch never runs again automatically.
+The digest is observed at dispatch and checked again before publication. Existing quick
+questions still use their established selected-passage path. Stop, the full withdrawal
+lifecycle, durable video, and interactive Gemini have separate tickets.
+
+## W4.2 Stop and recovery
+
+The worker claims a queued turn into **preparing** and commits the possible-dispatch
+marker with **running**, after evidence and model checks. It renews its 30-second
+PostgreSQL lease every five seconds while it owns the run. A replacement worker may
+reclaim an expired preparation, up to three total claims. A lost lease after the
+dispatch marker settles as **uncertain**. The recovery path never repeats that dispatch.
+
+Stop and publication lock the same run row. The first terminal commit determines the
+visible result. A worker that loses its lease or sees Stop cancels its local wait on
+the next heartbeat when possible. The persisted marker still discloses possible Ollama
+execution. Run reads expose the claim count and marker timestamp separately from
+questions, evidence and validated answer blocks.
+
+An explicit retry creates a new ordered turn with a link to the previous run. The
+server checks the original pin and digest, preserves the requested model and revision,
+and issues fresh authorization. A retry uses its own submission key and leaves the
+current draft revision alone. Restoring a question goes through the existing draft
+revision checks. The web client polls only a visible, connected, active run and
+merges projections by run revision.
