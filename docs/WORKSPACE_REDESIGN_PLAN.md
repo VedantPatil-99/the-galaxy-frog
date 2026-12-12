@@ -1,6 +1,6 @@
 # Galaxy Frog workspace redesign and system plan
 
-Status (2026-12-12, Asia/Calcutta): W0–W4.1 are complete. W4.2 is in progress: #28 feasibility, #29 durable local Ollama answer, #30 stop/recovery, and #31 evidence provenance and withdrawal are complete; #32–#38 remain open. W4.3–W9 are planned.
+Status (2026-12-13, Asia/Calcutta): W0–W4.1 are complete. W4.2 is in progress: #28 feasibility, #29 durable local Ollama answer, #30 stop/recovery, #31 evidence provenance and withdrawal, and #32 saved citation inspection are complete; #33–#38 remain open. W4.3–W9 are planned.
 Saved: 2026-11-18 (Asia/Calcutta).
 Updated 2026-11-22 (Asia/Calcutta) after private chat and prompt draft verification.
 This document records the agreed future workspace program. It is separate from Phase 8.

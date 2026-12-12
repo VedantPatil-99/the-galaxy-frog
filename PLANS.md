@@ -868,6 +868,13 @@ See [the workspace plan](docs/WORKSPACE_REDESIGN_PLAN.md),
       dependency withdrawal on deletion or access loss (including re-pasting removed
       text and preview visibility revalidation). See the
       [verification](docs/WORKSPACE_MEASUREMENTS.md#w42-evidence-provenance-and-withdrawal).
+    - [#32](https://github.com/VedantPatil-99/the-galaxy-frog/issues/32) delivered
+      keyboard-accessible `Sources` inspection from saved answers (inline citations,
+      answer-level `Sources` disclosure, empty uncited fallback to examined passage,
+      pinned version readback on `Get` run, reading-position and `Return to answer` /
+      `Escape` focus restoration across Notebook, Focus, and mobile `390px`/`320px`,
+      plus fail-closed withdrawal and `403`/`404` cleanup). See the
+      [verification](docs/WORKSPACE_MEASUREMENTS.md#w42-inspect-saved-citations).
   - [ ] W4.3 — Chat groups and organization, branching, and answer revisions.
   - [ ] W4.4 — Bounded context summaries and chat workflow acceptance.
 - [ ] W5 — Frog Memory with provenance, retention, and deletion.
@@ -876,7 +883,7 @@ See [the workspace plan](docs/WORKSPACE_REDESIGN_PLAN.md),
 - [ ] W8 — Sharing, revocation, usage limits, and hosted beta.
 - [ ] W9 — Public release checks for capacity, abuse, email delivery, accessibility, and recovery.
 
-W3 and W4.1, including draft recovery and chat navigation, passed locally. W4.2 is in progress; Issues #28–#31 are complete and #32–#38 remain open.
+W3 and W4.1, including draft recovery and chat navigation, passed locally. W4.2 is in progress; Issues #28–#32 are complete and #33–#38 remain open.
 Record measurements as each packet is implemented and tested in
 [Workspace measurements](docs/WORKSPACE_MEASUREMENTS.md).
 The user confirmed W2 live browser acceptance on 2026-11-22. The separate Supabase project
