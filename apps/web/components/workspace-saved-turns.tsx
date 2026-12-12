@@ -7,11 +7,15 @@ import { ApiClientError } from "@/lib/api/client"
 import type { WorkspaceSearchHit, WorkspaceTextSource, WorkspaceTurn } from "@/lib/api/workspace"
 import { useWorkspaceSession } from "@/lib/workspace-session-context"
 
-function mergeTurns(current: WorkspaceTurn[], updates: WorkspaceTurn[]) {
+export function isWithdrawnFailure(failure: WorkspaceTurn["run"]["failure"]) {
+  return failure === "evidence_unavailable" || failure === "access_changed"
+}
+
+export function mergeTurns(current: WorkspaceTurn[], updates: WorkspaceTurn[]) {
   const index = new Map(current.map(turn => [turn.turn_id, turn]))
   for (const turn of updates) {
     const saved = index.get(turn.turn_id)
-    if (saved?.run.revision === turn.run.revision && saved.run.failure === "evidence_unavailable"
+    if (saved?.run.revision === turn.run.revision && isWithdrawnFailure(saved.run.failure)
       && turn.run.status === "completed") continue
     if (!saved || turn.run.revision >= saved.run.revision) index.set(turn.turn_id, turn)
   }
@@ -20,6 +24,58 @@ function mergeTurns(current: WorkspaceTurn[], updates: WorkspaceTurn[]) {
 
 function active(turn: WorkspaceTurn) {
   return turn.run.status === "queued" || turn.run.status === "preparing" || turn.run.status === "running"
+}
+
+export async function executeTurnInspect(params: {
+  notebookId: string
+  chatId?: string
+  turn: WorkspaceTurn
+  signal: AbortSignal
+  online: boolean
+  isCurrent: () => boolean
+  getWorkspaceRun: (notebookId: string, chatId: string, runId: string, signal: AbortSignal) => Promise<WorkspaceTurn>
+  onTurns: (update: (current: WorkspaceTurn[]) => WorkspaceTurn[]) => void
+  onError: (message: string) => void
+  open: (hit: WorkspaceSearchHit) => void
+  withdraw: (source: WorkspaceTextSource) => void
+}) {
+  const {
+    notebookId,
+    chatId,
+    turn,
+    signal,
+    online,
+    isCurrent,
+    getWorkspaceRun,
+    onTurns,
+    onError,
+    open,
+    withdraw,
+  } = params
+  const source = turn.run.evidence?.source
+  if (!chatId || !source || !online || !isCurrent()) return
+  onError("")
+  try {
+    const latest = await getWorkspaceRun(notebookId, chatId, turn.run.run_id, signal)
+    if (signal.aborted || !isCurrent()) return
+    onTurns(current => mergeTurns(current, [latest]))
+    const evidence = latest.run.evidence
+    if (latest.run.status !== "completed" || !latest.run.answer || !evidence) {
+      withdraw(source)
+      return
+    }
+    open({
+      kind: "text", source: evidence.source,
+      block: { block_id: evidence.block_id, start_char: evidence.start_char, end_char: evidence.end_char, text: evidence.excerpt },
+    })
+  } catch (caught) {
+    if (signal.aborted || !isCurrent()) return
+    if (caught instanceof ApiClientError && (caught.status === 403 || caught.status === 404)) {
+      onTurns(current => current.filter(saved => saved.turn_id !== turn.turn_id))
+      withdraw(source)
+    }
+    onError("Could not open the saved evidence.")
+  }
 }
 
 export function useWorkspaceTurns(notebookId: string, chatId?: string) {
@@ -46,32 +102,24 @@ export function useWorkspaceTurns(notebookId: string, chatId?: string) {
   }, [])
 
   async function inspect(turn: WorkspaceTurn, open: (hit: WorkspaceSearchHit) => void, withdraw: (source: WorkspaceTextSource) => void) {
-    const source = turn.run.evidence?.source
-    if (!chatId || !source || !navigator.onLine || !session.isCurrent()) return
+    if (!chatId || !turn.run.evidence?.source || !navigator.onLine || !session.isCurrent()) return
     evidenceRequest.current?.abort()
     const controller = new AbortController()
     evidenceRequest.current = controller
-    setActionError("")
     try {
-      const latest = await getWorkspaceRun(notebookId, chatId, turn.run.run_id, controller.signal)
-      if (controller.signal.aborted || !session.isCurrent()) return
-      setTurns(current => mergeTurns(current, [latest]))
-      const evidence = latest.run.evidence
-      if (latest.run.status !== "completed" || !latest.run.answer || !evidence) {
-        withdraw(source)
-        return
-      }
-      open({
-        kind: "text", source: evidence.source,
-        block: { block_id: evidence.block_id, start_char: evidence.start_char, end_char: evidence.end_char, text: evidence.excerpt },
+      await executeTurnInspect({
+        notebookId,
+        chatId,
+        turn,
+        signal: controller.signal,
+        online: navigator.onLine,
+        isCurrent: session.isCurrent,
+        getWorkspaceRun,
+        onTurns: setTurns,
+        onError: setActionError,
+        open,
+        withdraw,
       })
-    } catch (caught) {
-      if (controller.signal.aborted || !session.isCurrent()) return
-      if (caught instanceof ApiClientError && (caught.status === 403 || caught.status === 404)) {
-        setTurns(current => current.filter(saved => saved.turn_id !== turn.turn_id))
-        withdraw(source)
-      }
-      setActionError("Could not open the saved evidence.")
     } finally {
       if (evidenceRequest.current === controller) evidenceRequest.current = null
     }

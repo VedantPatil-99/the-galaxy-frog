@@ -132,6 +132,7 @@ export function WorkspaceTextPreview({ notebookId, source, matchBlock, onExpired
 }) {
   const { getTextVersion } = useWorkspaceSession().api
   const heading = useRef<HTMLHeadingElement>(null)
+  const container = useRef<HTMLDivElement>(null)
   const [version, setVersion] = useState<WorkspaceTextVersion | null>(null)
   const [error, setError] = useState("")
   const [attempt, setAttempt] = useState(0)
@@ -159,21 +160,32 @@ export function WorkspaceTextPreview({ notebookId, source, matchBlock, onExpired
         reportError(caught, onExpired, setError)
       })
     }
+    const visible = () => Boolean(heading.current?.getClientRects().length)
     function resume() {
-      if (navigator.onLine && heading.current?.getClientRects().length) read()
+      if (document.visibilityState === "visible" && navigator.onLine && visible()) read()
     }
+    let wasVisible = visible()
+    const observer = new ResizeObserver(() => {
+      const nowVisible = visible()
+      if (!wasVisible && nowVisible) resume()
+      wasVisible = nowVisible
+    })
+    if (container.current) observer.observe(container.current)
     read()
     window.addEventListener("focus", resume)
     window.addEventListener("online", resume)
+    document.addEventListener("visibilitychange", resume)
     return () => {
       pending?.abort()
+      observer.disconnect()
       window.removeEventListener("focus", resume)
       window.removeEventListener("online", resume)
+      document.removeEventListener("visibilitychange", resume)
     }
   }, [getTextVersion, notebookId, source, onExpired, attempt])
 
   return (
-    <div className="space-y-3">
+    <div ref={container} className="space-y-3">
       <h2 ref={heading} tabIndex={-1} className="rounded text-xl font-semibold">{error ? "Source unavailable" : source.title}</h2>
       {!error && <p className="text-sm text-muted-foreground">{source.format === "markdown" ? "Markdown source" : "Plain text"}</p>}
       {error ? (
