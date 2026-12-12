@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 
 import {
+  citationLocationLabel,
   executeTurnInspect,
   isWithdrawnFailure,
   mergeTurns,
@@ -25,13 +26,14 @@ const source: WorkspaceTextSource = {
   block_count: 1,
 }
 
-function makeTurn(overrides: Partial<WorkspaceTurn["run"]> = {}): WorkspaceTurn {
+function makeTurn(overrides: Partial<WorkspaceTurn["run"]> = {}, turnOverrides: Partial<WorkspaceTurn> = {}): WorkspaceTurn {
   return {
     turn_id: "turn-1",
     sequence: 1,
     question: "How does ice move?",
     created_at: "2026-11-24T00:00:00Z",
     passage,
+    ...turnOverrides,
     run: {
       run_id: "run-1",
       status: "completed",
@@ -123,6 +125,80 @@ test("hides Retry run for evidence_unavailable and hides answers on both withdra
   }
 })
 
+test("renders Sources controls and handles cited, empty uncited, and withdrawn states cleanly", () => {
+  const cited = makeTurn()
+  const emptyUncited = makeTurn(
+    { answer: { blocks: [] }, run_id: "run-2" },
+    { turn_id: "turn-2", sequence: 2, question: "Unanswered?" },
+  )
+  const withdrawn = makeTurn(
+    { status: "failed", failure: "evidence_unavailable", evidence: null, answer: null, run_id: "run-3" },
+    { turn_id: "turn-3", sequence: 3, question: "Withdrawn?" },
+  )
+
+  expect(citationLocationLabel({
+    source,
+    block_id: passage.block_id,
+    start_char: 0,
+    end_char: 19,
+    excerpt: "Ice flows downhill.",
+  })).toBe("Characters 0–19")
+
+  const collapsedMarkup = renderToStaticMarkup(
+    <WorkspaceSavedTurns
+      history={makeHistory([cited, emptyUncited, withdrawn])}
+      onOpen={() => {}}
+      onEvidenceUnavailable={() => {}}
+      onRestore={() => {}}
+    />,
+  )
+  expect(collapsedMarkup).toContain('data-turn-id="turn-1"')
+  expect(collapsedMarkup).toContain('data-turn-id="turn-2"')
+  expect(collapsedMarkup).toContain('data-turn-id="turn-3"')
+  expect(collapsedMarkup).not.toContain('aria-controls="sources-panel-turn-1"')
+  expect(collapsedMarkup.replace(/<[^>]+>/g, "")).toContain("Sources (1) for answer 1: How does ice move?")
+  expect(collapsedMarkup.replace(/<[^>]+>/g, "")).toContain("Sources (0) for answer 2: Unanswered?")
+  expect(collapsedMarkup.replace(/<[^>]+>/g, "")).toContain("Sources (unavailable) for answer 3: Withdrawn?")
+
+  const expandedMarkup = renderToStaticMarkup(
+    <WorkspaceSavedTurns
+      history={makeHistory([cited, emptyUncited, withdrawn])}
+      initialOpenSources={["turn-1", "turn-2", "turn-3"]}
+      onOpen={() => {}}
+      onEvidenceUnavailable={() => {}}
+      onRestore={() => {}}
+    />,
+  )
+  expect(expandedMarkup).toContain('aria-controls="sources-panel-turn-1"')
+  expect(expandedMarkup).toContain("Cited sources")
+  expect(expandedMarkup).toContain("Characters 0–19")
+  expect(expandedMarkup).toContain("No citations in this answer.")
+  expect(expandedMarkup).toContain("Inspect examined passage")
+  expect(expandedMarkup).toContain("Cited evidence is unavailable for this answer.")
+
+  const accessChanged = makeTurn(
+    { status: "failed", failure: "access_changed", evidence: null, answer: null, run_id: "run-4" },
+    { turn_id: "turn-4", sequence: 4, question: "Access lost?" },
+  )
+  const completedNoEvidence = makeTurn(
+    { status: "completed", evidence: null, answer: { blocks: [{ text: "Summary only.", citations: [] }] }, run_id: "run-5" },
+    { turn_id: "turn-5", sequence: 5, question: "Missing evidence?" },
+  )
+  const edgeExpandedMarkup = renderToStaticMarkup(
+    <WorkspaceSavedTurns
+      history={makeHistory([accessChanged, completedNoEvidence])}
+      initialOpenSources={["turn-4", "turn-5"]}
+      onOpen={() => {}}
+      onEvidenceUnavailable={() => {}}
+      onRestore={() => {}}
+    />,
+  )
+  expect(edgeExpandedMarkup.replace(/<[^>]+>/g, "")).toContain("Sources (unavailable) for answer 4: Access lost?")
+  expect(edgeExpandedMarkup).toContain("Cited evidence is unavailable for this answer.")
+  expect(edgeExpandedMarkup.replace(/<[^>]+>/g, "")).toContain("Sources (0) for answer 5: Missing evidence?")
+  expect(edgeExpandedMarkup).toContain("No source evidence is attached to this answer.")
+})
+
 test("mergeTurns never resurrects a completed answer over an equal-revision withdrawn turn", () => {
   const completed = makeTurn({ status: "completed", revision: 2 })
   for (const failure of ["evidence_unavailable", "access_changed"] as const) {
@@ -137,24 +213,50 @@ test("mergeTurns never resurrects a completed answer over an equal-revision with
   }
 })
 
-test("executeTurnInspect opens verified evidence and fails closed on withdrawal or HTTP error", async () => {
+test("executeTurnInspect forwards invoker id and ignores late, mismatched, or unauthorized responses", async () => {
   const cachedTurn = makeTurn()
   let turns = [cachedTurn]
   const applyTurns = (update: (current: WorkspaceTurn[]) => WorkspaceTurn[]) => {
     turns = update(turns)
   }
 
-  let opened: WorkspaceSearchHit[] = []
+  let opened: Array<{ hit: WorkspaceSearchHit; origin?: { invokerId?: string } }> = []
   let withdrawn: WorkspaceTextSource[] = []
   let errors: string[] = []
+  let expiredCalls = 0
   const reset = () => {
     turns = [cachedTurn]
     opened = []
     withdrawn = []
     errors = []
+    expiredCalls = 0
   }
 
+  // Verified completed run forwards invokerId to open().
+  await executeTurnInspect({
+    notebookId: "nb",
+    chatId: "chat",
+    turn: cachedTurn,
+    invokerId: "sources-turn-1-cite-0",
+    signal: new AbortController().signal,
+    online: true,
+    isCurrent: () => true,
+    getWorkspaceRun: async () => cachedTurn,
+    onTurns: applyTurns,
+    onError: msg => {
+      if (msg) errors.push(msg)
+    },
+    onExpired: () => {
+      expiredCalls++
+    },
+    open: (hit, origin) => opened.push({ hit, origin }),
+    withdraw: src => withdrawn.push(src),
+  })
+  expect(opened).toHaveLength(1)
+  expect(opened[0]?.origin?.invokerId).toBe("sources-turn-1-cite-0")
+
   // Offline skips network/open cleanly.
+  reset()
   await executeTurnInspect({
     notebookId: "nb",
     chatId: "chat",
@@ -169,11 +271,31 @@ test("executeTurnInspect opens verified evidence and fails closed on withdrawal 
     onError: msg => {
       if (msg) errors.push(msg)
     },
-    open: hit => opened.push(hit),
+    open: (hit, origin) => opened.push({ hit, origin }),
     withdraw: src => withdrawn.push(src),
   })
   expect(opened).toEqual([])
   expect(withdrawn).toEqual([])
+
+  // Late response returning a different turn/run identity is discarded.
+  reset()
+  await executeTurnInspect({
+    notebookId: "nb",
+    chatId: "chat",
+    turn: cachedTurn,
+    signal: new AbortController().signal,
+    online: true,
+    isCurrent: () => true,
+    getWorkspaceRun: async () => makeTurn({ run_id: "other-run" }, { turn_id: "other-turn" }),
+    onTurns: applyTurns,
+    onError: msg => {
+      if (msg) errors.push(msg)
+    },
+    open: (hit, origin) => opened.push({ hit, origin }),
+    withdraw: src => withdrawn.push(src),
+  })
+  expect(opened).toEqual([])
+  expect(turns).toEqual([cachedTurn])
 
   // Server returns withdrawn state -> updates turn and calls withdraw without opening.
   reset()
@@ -196,12 +318,65 @@ test("executeTurnInspect opens verified evidence and fails closed on withdrawal 
     onError: msg => {
       if (msg) errors.push(msg)
     },
-    open: hit => opened.push(hit),
+    open: (hit, origin) => opened.push({ hit, origin }),
     withdraw: src => withdrawn.push(src),
   })
   expect(opened).toEqual([])
   expect(withdrawn).toEqual([source])
   expect(turns).toEqual([withdrawnLatest])
+
+  // Server returns 401 -> invokes onExpired without caching or opening.
+  reset()
+  await executeTurnInspect({
+    notebookId: "nb",
+    chatId: "chat",
+    turn: cachedTurn,
+    signal: new AbortController().signal,
+    online: true,
+    isCurrent: () => true,
+    getWorkspaceRun: async () => {
+      throw new ApiClientError("Unauthorized", 401, null)
+    },
+    onTurns: applyTurns,
+    onError: msg => {
+      if (msg) errors.push(msg)
+    },
+    onExpired: () => {
+      expiredCalls++
+    },
+    open: (hit, origin) => opened.push({ hit, origin }),
+    withdraw: src => withdrawn.push(src),
+  })
+  expect(opened).toEqual([])
+  expect(expiredCalls).toBe(1)
+
+  // Server returns 403 -> prunes turn, calls withdraw, sets error, never calls open.
+  reset()
+  await executeTurnInspect({
+    notebookId: "nb",
+    chatId: "chat",
+    turn: cachedTurn,
+    signal: new AbortController().signal,
+    online: true,
+    isCurrent: () => true,
+    getWorkspaceRun: async () => {
+      throw new ApiClientError("Forbidden", 403, null)
+    },
+    onTurns: applyTurns,
+    onError: msg => {
+      if (msg) errors.push(msg)
+    },
+    onExpired: () => {
+      expiredCalls++
+    },
+    open: (hit, origin) => opened.push({ hit, origin }),
+    withdraw: src => withdrawn.push(src),
+  })
+  expect(opened).toEqual([])
+  expect(withdrawn).toEqual([source])
+  expect(turns).toEqual([])
+  expect(errors).toEqual(["Could not open the saved evidence."])
+  expect(expiredCalls).toBe(0)
 
   // Server returns 404 -> prunes turn, calls withdraw, sets error, never calls open.
   reset()
@@ -219,13 +394,40 @@ test("executeTurnInspect opens verified evidence and fails closed on withdrawal 
     onError: msg => {
       if (msg) errors.push(msg)
     },
-    open: hit => opened.push(hit),
+    open: (hit, origin) => opened.push({ hit, origin }),
     withdraw: src => withdrawn.push(src),
   })
   expect(opened).toEqual([])
   expect(withdrawn).toEqual([source])
   expect(turns).toEqual([])
   expect(errors).toEqual(["Could not open the saved evidence."])
+
+  // Async response arriving after navigation changes context is ignored completely.
+  reset()
+  let active = true
+  const deferred = Promise.withResolvers<WorkspaceTurn>()
+  const pendingInspect = executeTurnInspect({
+    notebookId: "nb",
+    chatId: "chat-1",
+    turn: cachedTurn,
+    invokerId: "turn-1-block-0-cite-0",
+    signal: new AbortController().signal,
+    online: true,
+    isCurrent: () => active,
+    getWorkspaceRun: async () => deferred.promise,
+    onTurns: applyTurns,
+    onError: msg => {
+      if (msg) errors.push(msg)
+    },
+    open: (hit, origin) => opened.push({ hit, origin }),
+    withdraw: src => withdrawn.push(src),
+  })
+  active = false
+  deferred.resolve(makeTurn({ revision: 9 }))
+  await pendingInspect
+  expect(opened).toEqual([])
+  expect(withdrawn).toEqual([])
+  expect(turns).toEqual([cachedTurn])
 
   // Transient 503 fails closed without opening or pruning cached turns.
   reset()
@@ -243,7 +445,7 @@ test("executeTurnInspect opens verified evidence and fails closed on withdrawal 
     onError: msg => {
       if (msg) errors.push(msg)
     },
-    open: hit => opened.push(hit),
+    open: (hit, origin) => opened.push({ hit, origin }),
     withdraw: src => withdrawn.push(src),
   })
   expect(opened).toEqual([])
