@@ -1,6 +1,7 @@
 """Synthetic Auth plus real PostgreSQL proves private workspace HTTP isolation."""
 
 import asyncio
+import logging
 import os
 from base64 import urlsafe_b64encode
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -33,7 +34,7 @@ from galaxy_frog.db.engine import create_database_engine
 from galaxy_frog.db.workspace import WorkspaceAccountRow, WorkspaceNotebookRow
 from galaxy_frog.db.workspace_documents import WorkspaceDocumentRepository, WorkspaceDocumentRow
 from galaxy_frog.db.workspace_page_ocr import WorkspacePageOCRRow
-from galaxy_frog.db.workspace_runs import WorkspaceChatRunRow
+from galaxy_frog.db.workspace_runs import WorkspaceChatRunRow, WorkspaceChatTurnRow
 from galaxy_frog.db.workspace_text import WorkspaceTextSourceRow
 from galaxy_frog.domain.workspace import NotebookNotFound
 from galaxy_frog.domain.workspace_documents import (
@@ -54,7 +55,7 @@ pytestmark = pytest.mark.skipif(
     os.getenv("RUN_DATABASE_INTEGRATION") != "1", reason="requires migrated PostgreSQL"
 )
 
-_fixture_expiry = int((datetime.now(UTC) + timedelta(hours=1)).timestamp())
+_fixture_expiry = int((datetime.now(UTC) + timedelta(hours=12)).timestamp())
 _fixture_claims = urlsafe_b64encode(f'{{"exp":{_fixture_expiry}}}'.encode()).decode().rstrip("=")
 _DURABLE_BEARER = f"eyJhbGciOiJIUzI1NiJ9.{_fixture_claims}.fixture"
 _DURABLE_OWNER = {"authorization": f"Bearer {_DURABLE_BEARER}"}
@@ -229,6 +230,14 @@ async def test_explicit_retry_is_linked_and_does_not_write_the_current_draft(
     )
     assert another_chat.status_code == 201, another_chat.text
     wrong_chat = f"{notebook_path}/chats/{another_chat.json()['chat_id']}"
+    other = {"authorization": "Bearer other-token"}
+    guessed_run = f"{path}/runs/{uuid4()}"
+    assert (await client.get(guessed_run, headers=_DURABLE_OWNER)).status_code == 404
+    assert (await client.post(f"{guessed_run}/stop", headers=_DURABLE_OWNER)).status_code == 404
+    assert (
+        await client.post(f"{guessed_run}/retry", headers=_DURABLE_OWNER, json=retry)
+    ).status_code == 404
+    assert (await client.post(f"{run_path}/retry", headers=other, json=retry)).status_code == 404
     assert (
         await client.get(f"{wrong_chat}/runs/{original}", headers=_DURABLE_OWNER)
     ).status_code == 404
@@ -266,6 +275,27 @@ async def test_chat_submission_saves_a_queued_turn_and_clears_its_draft(
     owner = _DURABLE_OWNER
     path, body = await _grounded_chat(client, owner)
 
+    notebook_path = path.split("/chats/")[0]
+    pdf = await client.post(
+        f"{notebook_path}/documents",
+        params={"filename": "Unsupported.pdf"},
+        headers={**owner, "content-type": "application/octet-stream"},
+        content=sample_pdf(),
+    )
+    assert pdf.status_code == 200
+    document = pdf.json()
+    section = (
+        await client.get(
+            f"{notebook_path}/documents/{document['source_id']}/versions/{document['version_id']}/sections/1",
+            headers=owner,
+        )
+    ).json()
+    document_pin = {
+        "source_id": document["source_id"],
+        "version_id": document["version_id"],
+        "block_id": section["blocks"][0]["block_id"],
+    }
+
     wrong_block = WorkspaceTurnSubmit.model_validate(body).passage.model_dump(mode="json")
     wrong_block["block_id"] = str(uuid4())
     for payload, status, code in (
@@ -275,9 +305,23 @@ async def test_chat_submission_saves_a_queued_turn_and_clears_its_draft(
             "WORKSPACE_TEMPORAL_SCOPE_REQUIRED",
         ),
         ({**body, "passage": wrong_block}, 409, "WORKSPACE_EVIDENCE_SELECTION_STALE"),
+        ({**body, "passage": document_pin}, 409, "WORKSPACE_EVIDENCE_SELECTION_STALE"),
+        (
+            {
+                **body,
+                "passage": {
+                    "source_id": str(uuid4()),
+                    "version_id": str(uuid4()),
+                    "block_id": str(uuid4()),
+                },
+            },
+            409,
+            "WORKSPACE_EVIDENCE_SELECTION_STALE",
+        ),
     ):
         denied = await client.post(f"{path}/turns", headers=owner, json=payload)
         assert (denied.status_code, denied.json()["error"]["code"]) == (status, code)
+        assert "Water flows downhill." not in denied.text
     assert (
         await client.post(f"{path}/turns", headers=owner, json={**body, "question": " "})
     ).status_code == 422
@@ -460,6 +504,7 @@ async def test_chat_worker_saves_one_validated_answer_while_the_provider_is_outs
     from galaxy_frog.entrypoints.workspace_chat_worker import WorkspaceChatWorker
 
     client, _ = workspace_http
+    caplog.set_level(logging.INFO)
     owner = _DURABLE_OWNER
     path, body = await _grounded_chat(client, owner)
     queued = (await client.post(f"{path}/turns", headers=owner, json=body)).json()
@@ -671,6 +716,26 @@ async def test_chat_worker_saves_one_validated_answer_while_the_provider_is_outs
             assert denied.status_code == 404
             assert "Ice flows downhill." not in denied.text
     if interruption == "removed":
+        queued_before_removal = await client.post(
+            f"{path}/turns",
+            headers=owner,
+            json={
+                **body,
+                "submission_key": str(uuid4()),
+                "draft_revision": 3,
+                "question": "Next question",
+            },
+        )
+        assert queued_before_removal.status_code == 202
+        assert (
+            await client.put(
+                f"{path}/draft", headers=owner, json={"text": "Next question", "revision": 4}
+            )
+        ).status_code == 200
+        stopped_run_id = queued_before_removal.json()["run"]["run_id"]
+        assert (
+            await client.post(f"{path}/runs/{stopped_run_id}/stop", headers=owner)
+        ).status_code == 200
         removed_source = create_database_engine(settings)
         try:
             async with async_sessionmaker(removed_source).begin() as session:
@@ -688,17 +753,30 @@ async def test_chat_worker_saves_one_validated_answer_while_the_provider_is_outs
         assert (
             await client.post(f"{notebook_path}/search", headers=owner, json={"query": "downhill"})
         ).json()["hits"] == []
+        semantic_status = (
+            await client.get(f"{notebook_path}/semantic-index", headers=owner)
+        ).json()
+        assert (semantic_status["total"], semantic_status["indexed"]) == (0, 0)
         assert (await client.get(source_path, headers=owner)).json()[
             "text"
         ] == "Ice flows downhill."
         assert (await client.post(f"{path}/turns", headers=owner, json=body)).json() == saved
+        retry_removed = await client.post(
+            f"{path}/runs/{stopped_run_id}/retry",
+            headers=owner,
+            json={"submission_key": str(uuid4())},
+        )
+        assert (retry_removed.status_code, retry_removed.json()["error"]["code"]) == (
+            409,
+            "WORKSPACE_EVIDENCE_SELECTION_STALE",
+        )
         denied = await client.post(
             f"{path}/turns",
             headers=owner,
             json={
                 **body,
                 "submission_key": str(uuid4()),
-                "draft_revision": 3,
+                "draft_revision": 5,
                 "question": "Next question",
             },
         )
@@ -706,6 +784,23 @@ async def test_chat_worker_saves_one_validated_answer_while_the_provider_is_outs
             409,
             "WORKSPACE_EVIDENCE_SELECTION_STALE",
         )
+        repasted = await client.post(
+            f"{notebook_path}/text-sources",
+            headers=owner,
+            json={"title": "Field notes", "format": "plain", "text": "Ice flows downhill."},
+        )
+        assert repasted.status_code == 200
+        new_copy = repasted.json()
+        assert new_copy["source_id"] != pin["source_id"]
+        assert new_copy["version_id"] != pin["version_id"]
+        assert (await client.get(f"{notebook_path}/text-sources", headers=owner)).json()["sources"][
+            0
+        ]["source_id"] == new_copy["source_id"]
+        repasted_hits = (
+            await client.post(f"{notebook_path}/search", headers=owner, json={"query": "downhill"})
+        ).json()["hits"]
+        assert [hit["source"]["source_id"] for hit in repasted_hits] == [new_copy["source_id"]]
+        assert (await client.post(f"{path}/turns", headers=owner, json=body)).json() == saved
         return
     erased_test_source = create_database_engine(settings)
     try:
@@ -741,7 +836,8 @@ async def test_chat_worker_saves_one_validated_answer_while_the_provider_is_outs
         assert unavailable.headers["cache-control"] == "no-store"
         assert "Ice flows downhill." not in unavailable.text
     assert "Ice flows downhill." not in direct.text + history.text + replay.text
-    assert "Ice flows downhill." not in caplog.text
+    for sensitive in ("What moves?", "Ice flows downhill.", "Ice moves downhill."):
+        assert sensitive not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -753,12 +849,14 @@ async def test_chat_worker_saves_one_validated_answer_while_the_provider_is_outs
         ("missing_auth", "failed", "access_changed"),
         ("missing", "failed", "evidence_unavailable"),
         ("forged", "failed", "answer_unverified"),
+        ("forged_locator", "failed", "answer_unverified"),
         ("lost", "uncertain", "dispatch_unknown"),
         ("revision_changed", "failed", "model_unavailable"),
         ("probe_timeout", "failed", "model_unavailable"),
         ("model_changed", "failed", "model_unavailable"),
         ("revision_pin", "failed", "model_unavailable"),
         ("version_edited", "failed", "evidence_unavailable"),
+        ("auth_expired_mid_run", "failed", "access_changed"),
     ],
 )
 async def test_chat_worker_surfaces_fail_closed_outcomes_without_replaying(
@@ -775,6 +873,7 @@ async def test_chat_worker_surfaces_fail_closed_outcomes_without_replaying(
     path, body = await _grounded_chat(client, owner)
     accepted = await client.post(f"{path}/turns", headers=owner, json=body)
     assert accepted.status_code == 202
+    run_id = UUID(accepted.json()["run"]["run_id"])
     pin = accepted.json()["passage"]
     settings = auth_settings(
         database_url=Settings().database_url,
@@ -788,22 +887,35 @@ async def test_chat_worker_surfaces_fail_closed_outcomes_without_replaying(
         else ["owner@example.com"],
     )
     engine = create_database_engine(settings)
+    sessions = async_sessionmaker(engine)
     dispatches = 0
 
-    def respond(request: httpx.Request) -> httpx.Response:
+    async def respond(request: httpx.Request) -> httpx.Response:
         nonlocal dispatches
         dispatches += 1
         if scenario == "lost":
             raise httpx.ReadTimeout(
                 "Private transport diagnostics should never surface.", request=request
             )
-        quote = "Ice flows downhill." if scenario == "revision_changed" else "forged quote"
+        if scenario == "auth_expired_mid_run":
+            async with sessions.begin() as session:
+                await session.execute(
+                    update(WorkspaceChatRunRow)
+                    .where(WorkspaceChatRunRow.id == run_id)
+                    .values(authorization_expires_at=datetime.now(UTC) - timedelta(seconds=1))
+                )
+        reference = "E2" if scenario == "forged_locator" else "E1"
+        quote = (
+            "Ice flows downhill."
+            if scenario in {"revision_changed", "forged_locator", "auth_expired_mid_run"}
+            else "forged quote"
+        )
         return httpx.Response(
             200,
             json={
                 "model": settings.generation_model,
                 "done": True,
-                "response": f'{{"blocks":[{{"text":"Ice moves down.","citations":[{{"reference":"E1","quote":"{quote}"}}]}}]}}',
+                "response": f'{{"blocks":[{{"text":"Ice moves down.","citations":[{{"reference":"{reference}","quote":"{quote}"}}]}}]}}',
             },
         )
 
@@ -816,7 +928,6 @@ async def test_chat_worker_surfaces_fail_closed_outcomes_without_replaying(
         return {settings.generation_model: digest}
 
     try:
-        sessions = async_sessionmaker(engine)
         if scenario == "missing":
             async with sessions.begin() as session:
                 await session.execute(
@@ -849,9 +960,127 @@ async def test_chat_worker_surfaces_fail_closed_outcomes_without_replaying(
         assert outcome["execution"] == {"claims": 0, "possible_dispatch_at": None}
         assert outcome["revision"] == accepted.json()["run"]["revision"] + 1
     assert "Private transport diagnostics" not in reopened.text
-    assert dispatches == int(scenario in {"lost", "forged", "revision_changed"})
+    assert dispatches == int(
+        scenario in {"lost", "forged", "forged_locator", "revision_changed", "auth_expired_mid_run"}
+    )
     replay = await client.post(f"{path}/turns", headers=owner, json=body)
     assert replay.json()["run"] == outcome
+
+
+@pytest.mark.asyncio
+async def test_completed_run_readback_bounds_excerpts_and_fails_closed_on_tampered_evidence(
+    workspace_http: tuple[httpx.AsyncClient, dict[str, UUID]],
+) -> None:
+    from galaxy_frog.adapters.generation.ollama import OllamaGenerationProvider
+    from galaxy_frog.entrypoints.workspace_chat_worker import WorkspaceChatWorker
+
+    client, _ = workspace_http
+    owner = _DURABLE_OWNER
+    notebook = await client.post(
+        "/v1/workspace/notebooks", headers=owner, json={"title": "Bounded evidence"}
+    )
+    notebook_path = f"/v1/workspace/notebooks/{notebook.json()['notebook_id']}"
+    prefix = "Ice flows downhill. "
+    unseen_tail = "unseen trailing content"
+    long_text = prefix + ("a" * (1_200 - len(prefix))) + f" {unseen_tail}"
+    pasted = (
+        await client.post(
+            f"{notebook_path}/text-sources",
+            headers=owner,
+            json={"title": "Long notes", "format": "plain", "text": long_text},
+        )
+    ).json()
+    chat_id = str(uuid4())
+    assert (
+        await client.post(
+            f"{notebook_path}/chats", headers=owner, json={"chat_id": chat_id, "title": "Q"}
+        )
+    ).status_code == 201
+    chat_path = f"{notebook_path}/chats/{chat_id}"
+    assert (
+        await client.put(
+            f"{chat_path}/draft", headers=owner, json={"text": "What moves?", "revision": 0}
+        )
+    ).status_code == 200
+    created_turn = await client.post(
+        f"{chat_path}/turns",
+        headers=owner,
+        json={
+            "submission_key": str(uuid4()),
+            "question": "What moves?",
+            "draft_revision": 1,
+            "passage": {
+                "source_id": pasted["source_id"],
+                "version_id": pasted["version_id"],
+                "block_id": pasted["blocks"][0]["block_id"],
+            },
+        },
+    )
+    assert created_turn.status_code == 202, created_turn.text
+    turn = created_turn.json()
+    settings = auth_settings(
+        database_url=Settings().database_url, workspace_creator_emails=["owner@example.com"]
+    )
+    engine = create_database_engine(settings)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert unseen_tail.encode() not in request.content
+        return httpx.Response(
+            200,
+            json={
+                "model": settings.generation_model,
+                "done": True,
+                "response": '{"blocks":[{"text":"Ice moves down.","citations":[{"reference":"E1","quote":"Ice flows downhill."}]}]}',
+            },
+        )
+
+    async def installed(_origin: str) -> dict[str, str]:
+        return {settings.generation_model: "fixture-digest"}
+
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as transport:
+            provider = OllamaGenerationProvider(
+                base_url=settings.ollama_base_url, model=settings.generation_model, client=transport
+            )
+            worker = WorkspaceChatWorker(settings, async_sessionmaker(engine), provider, installed)
+            assert await worker.run_once()
+
+        run_path = f"{chat_path}/runs/{turn['run']['run_id']}"
+        completed = (await client.get(run_path, headers=owner)).json()["run"]
+        assert (
+            completed["status"],
+            completed["evidence"]["start_char"],
+            completed["evidence"]["end_char"],
+        ) == ("completed", 0, 1_200)
+        assert unseen_tail not in completed["evidence"]["excerpt"]
+
+        async with async_sessionmaker(engine).begin() as session:
+            await session.execute(
+                update(WorkspaceTextSourceRow)
+                .where(WorkspaceTextSourceRow.id == UUID(pasted["source_id"]))
+                .values(text="Tampered private text.")
+            )
+        tampered = (await client.get(run_path, headers=owner)).json()["run"]
+        assert (tampered["status"], tampered["failure"]) == ("failed", "evidence_unavailable")
+        assert tampered["answer"] is None and tampered["evidence"] is None
+
+        async with async_sessionmaker(engine).begin() as session:
+            await session.execute(
+                update(WorkspaceChatTurnRow)
+                .where(WorkspaceChatTurnRow.id == UUID(turn["turn_id"]))
+                .values(
+                    pin={
+                        "source_id": pasted["source_id"],
+                        "version_id": pasted["version_id"],
+                        "block_id": str(uuid4()),
+                    }
+                )
+            )
+        missing_pin = (await client.get(run_path, headers=owner)).json()["run"]
+        assert (missing_pin["status"], missing_pin["failure"]) == ("failed", "evidence_unavailable")
+        assert missing_pin["answer"] is None and missing_pin["evidence"] is None
+    finally:
+        await engine.dispose()
 
 
 @pytest.mark.asyncio
