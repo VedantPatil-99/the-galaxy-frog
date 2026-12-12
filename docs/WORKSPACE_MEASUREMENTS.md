@@ -448,3 +448,37 @@ become visible. Full local checks after the final edit: `bun run contracts:check
 `RUN_DATABASE_INTEGRATION=1` (1,717 passed, 4 optional provider skips, 100.00% statement/branch
 coverage across 11,711 statements and 2,674 branches in 94.76s), `bun
 scripts/workspace-durable-ollama.ts`, and `bun scripts/workspace-account-isolation.ts`.
+
+## W4.2 Inspect saved citations
+
+[Issue #32](https://github.com/VedantPatil-99/the-galaxy-frog/issues/32) implemented and
+verified citation inspection from saved answers using the local PostgreSQL 17, FastAPI,
+Next.js production build, and headless Chrome fixture stack (`bun
+scripts/workspace-inspect-citations.ts`, `bun scripts/workspace-durable-ollama.ts`, and `bun
+scripts/workspace-account-isolation.ts`, with Impeccable + Modern Web Guidance accessibility
+checks).
+
+Browser and component checks verified:
+- Inline citation and per-answer `Sources` disclosure controls (`aria-expanded`, conditional
+  `aria-controls`, space-separated accessible label `"Sources (N) for answer ..."`), empty
+  uncited `"Inspect examined passage"` fallback, `"access_changed"` / withdrawn unavailable
+  states, and completed answers without attached evidence.
+- Exact `1,200`-character pinned version excerpt opening (`"Inspecting · Original field
+  notes"`, `"Characters 0–1200"`) isolated from a same-titled replacement source version.
+- Explicit light and dark themes (`ThemeToggle`), `:focus-visible` outlines/rings on interactive
+  controls and headings across Notebook, Focus, and mobile `390px`/`320px` layouts without
+  horizontal overflow, plus `Return to answer` and `Escape` reading-position (`scrollY`) and
+  invoking-focus restoration.
+- Fail-closed HTTP `403` preview/run inspection (`"Source unavailable"` with zero cached
+  excerpt on `/versions/`; `"Could not open the saved evidence."` with turn pruning and
+  focusable `pollTargetId` fallback on `/runs/`), in-place chat switching clearing stale origin
+  state without aborting or reloading chats, and in-place source withdrawal unmounting active
+  citations into `Sources (unavailable)` with focus restored to `#sources-btn-{turn_id}`.
+
+Full local verification against `127.0.0.1/galaxy_frog_w42_antigravity`: `bun run
+contracts:check`, `bun run lint`, `bun run format:check` (353 files formatted), `pyright` (0
+errors), `next typegen` + `tsc --noEmit`, `bun run test:web` (70 passed across 17 files),
+`next build` (12 static/dynamic routes), `RUN_DATABASE_INTEGRATION=1` backend `pytest` (1,717
+passed, 4 skipped optional provider tests, 100.00% statement/branch coverage across 11,711
+statements and 2,674 branches), and all three headless Chrome test scripts. Live NVDA/Narrator
+screen-reader manual passes remain outside this automated run.

@@ -26,29 +26,46 @@ function active(turn: WorkspaceTurn) {
   return turn.run.status === "queued" || turn.run.status === "preparing" || turn.run.status === "running"
 }
 
+export interface CitationInspectOrigin {
+  invokerId?: string
+  fallbackIds?: string[]
+  label?: string
+  turnId?: string
+  sourceId?: string
+  versionId?: string
+}
+
+export function citationLocationLabel(evidence: NonNullable<WorkspaceTurn["run"]["evidence"]>) {
+  return `Characters ${evidence.start_char}–${evidence.end_char}`
+}
+
 export async function executeTurnInspect(params: {
   notebookId: string
   chatId?: string
   turn: WorkspaceTurn
+  invokerId?: string
   signal: AbortSignal
   online: boolean
   isCurrent: () => boolean
   getWorkspaceRun: (notebookId: string, chatId: string, runId: string, signal: AbortSignal) => Promise<WorkspaceTurn>
   onTurns: (update: (current: WorkspaceTurn[]) => WorkspaceTurn[]) => void
   onError: (message: string) => void
-  open: (hit: WorkspaceSearchHit) => void
+  onExpired?: () => void
+  open: (hit: WorkspaceSearchHit, origin?: CitationInspectOrigin) => void
   withdraw: (source: WorkspaceTextSource) => void
 }) {
   const {
     notebookId,
     chatId,
     turn,
+    invokerId,
     signal,
     online,
     isCurrent,
     getWorkspaceRun,
     onTurns,
     onError,
+    onExpired,
     open,
     withdraw,
   } = params
@@ -58,18 +75,33 @@ export async function executeTurnInspect(params: {
   try {
     const latest = await getWorkspaceRun(notebookId, chatId, turn.run.run_id, signal)
     if (signal.aborted || !isCurrent()) return
+    if (latest.turn_id !== turn.turn_id || latest.run.run_id !== turn.run.run_id) return
     onTurns(current => mergeTurns(current, [latest]))
     const evidence = latest.run.evidence
     if (latest.run.status !== "completed" || !latest.run.answer || !evidence) {
       withdraw(source)
       return
     }
-    open({
-      kind: "text", source: evidence.source,
-      block: { block_id: evidence.block_id, start_char: evidence.start_char, end_char: evidence.end_char, text: evidence.excerpt },
-    })
+    open(
+      {
+        kind: "text", source: evidence.source,
+        block: { block_id: evidence.block_id, start_char: evidence.start_char, end_char: evidence.end_char, text: evidence.excerpt },
+      },
+      {
+        invokerId,
+        fallbackIds: [`sources-btn-${turn.turn_id}`, `run-status-${turn.run.run_id}`],
+        label: evidence.source.title,
+        turnId: turn.turn_id,
+        sourceId: evidence.source.source_id,
+        versionId: evidence.source.version_id,
+      },
+    )
   } catch (caught) {
     if (signal.aborted || !isCurrent()) return
+    if (caught instanceof ApiClientError && caught.status === 401) {
+      onExpired?.()
+      return
+    }
     if (caught instanceof ApiClientError && (caught.status === 403 || caught.status === 404)) {
       onTurns(current => current.filter(saved => saved.turn_id !== turn.turn_id))
       withdraw(source)
@@ -78,7 +110,7 @@ export async function executeTurnInspect(params: {
   }
 }
 
-export function useWorkspaceTurns(notebookId: string, chatId?: string) {
+export function useWorkspaceTurns(notebookId: string, chatId?: string, onExpired?: () => void) {
   const session = useWorkspaceSession()
   const { listWorkspaceTurns, getWorkspaceRun, stopWorkspaceRun, retryWorkspaceRun } = session.api
   const [turns, setTurns] = useState<WorkspaceTurn[]>([])
@@ -92,33 +124,72 @@ export function useWorkspaceTurns(notebookId: string, chatId?: string) {
   const pollTargetId = useId()
   const action = useRef<AbortController | null>(null)
   const evidenceRequest = useRef<AbortController | null>(null)
+  const activeContext = useRef({ notebookId, chatId })
   const retryKeys = useRef(new Map<string, string>())
   const mostRecentPageSequence = useRef(0)
   const knownActiveRun = useRef<string | null>(null)
+  const withdrawFocusQueue = useRef<string[] | null>(null)
 
-  useEffect(() => () => {
-    action.current?.abort()
-    evidenceRequest.current?.abort()
-  }, [])
+  useEffect(() => {
+    activeContext.current = { notebookId, chatId }
+    return () => {
+      action.current?.abort()
+      evidenceRequest.current?.abort()
+      withdrawFocusQueue.current = null
+    }
+  }, [notebookId, chatId])
 
-  async function inspect(turn: WorkspaceTurn, open: (hit: WorkspaceSearchHit) => void, withdraw: (source: WorkspaceTextSource) => void) {
+  useEffect(() => {
+    const ids = withdrawFocusQueue.current
+    if (!ids) return
+    withdrawFocusQueue.current = null
+    if (typeof document === "undefined") return
+    if (document.activeElement && document.activeElement !== document.body) return
+    const target = ids.map(id => document.getElementById(id)).find(node => node && node.getClientRects().length > 0)
+    target?.focus({ preventScroll: true })
+  }, [turns])
+
+  async function inspect(
+    turn: WorkspaceTurn,
+    open: (hit: WorkspaceSearchHit, origin?: CitationInspectOrigin) => void,
+    withdraw: (source: WorkspaceTextSource) => void,
+    invokerId?: string,
+  ) {
     if (!chatId || !turn.run.evidence?.source || !navigator.onLine || !session.isCurrent()) return
     evidenceRequest.current?.abort()
     const controller = new AbortController()
     evidenceRequest.current = controller
+    const targetNotebook = notebookId
+    const targetChat = chatId
+    const hadInvokerFocus = typeof document !== "undefined"
+      && Boolean(invokerId)
+      && document.activeElement?.id === invokerId
     try {
       await executeTurnInspect({
         notebookId,
         chatId,
         turn,
+        invokerId,
         signal: controller.signal,
         online: navigator.onLine,
-        isCurrent: session.isCurrent,
+        isCurrent: () => session.isCurrent()
+          && activeContext.current.notebookId === targetNotebook
+          && activeContext.current.chatId === targetChat,
         getWorkspaceRun,
         onTurns: setTurns,
         onError: setActionError,
+        onExpired,
         open,
-        withdraw,
+        withdraw: src => {
+          withdraw(src)
+          if (hadInvokerFocus) {
+            withdrawFocusQueue.current = [
+              `sources-btn-${turn.turn_id}`,
+              `run-status-${turn.run.run_id}`,
+              pollTargetId,
+            ]
+          }
+        },
       })
     } finally {
       if (evidenceRequest.current === controller) evidenceRequest.current = null
@@ -306,14 +377,23 @@ const failures = {
   recovery_exhausted: "The worker could not prepare this run after three claims. You can retry it.",
 } satisfies Record<NonNullable<WorkspaceTurn["run"]["failure"]>, string>
 
-export function WorkspaceSavedTurns({ history, onOpen, onEvidenceUnavailable, onRestore }: {
+export function WorkspaceSavedTurns({ history, onOpen, onEvidenceUnavailable, onRestore, initialOpenSources }: {
   history: ReturnType<typeof useWorkspaceTurns>
-  onOpen: (hit: WorkspaceSearchHit) => void
+  onOpen: (hit: WorkspaceSearchHit, origin?: CitationInspectOrigin) => void
   onEvidenceUnavailable: (source: WorkspaceTextSource) => void
   onRestore: (question: string) => void
+  initialOpenSources?: string[]
 }) {
+  const [openSources, setOpenSources] = useState<Record<string, boolean>>(() => Object.fromEntries(
+    (initialOpenSources ?? []).map(id => [id, true]),
+  ))
   const latest = history.turns.at(-1)
-  return <div id={history.pollTargetId} className="space-y-3 px-2 pt-3" aria-label="Saved conversation">
+
+  function toggleSources(turnId: string) {
+    setOpenSources(current => ({ ...current, [turnId]: !current[turnId] }))
+  }
+
+  return <div id={history.pollTargetId} tabIndex={-1} className="space-y-3 rounded px-2 pt-3 focus-visible:outline-2 focus-visible:outline-ring" aria-label="Saved conversation">
     {history.offline && <p role="status" className="text-sm text-muted-foreground">Offline. Run status will refresh when you reconnect.</p>}
     {history.actionError && <p role="alert" className="text-sm text-destructive">{history.actionError}</p>}
     {history.error && <div className="space-y-1">
@@ -333,7 +413,15 @@ export function WorkspaceSavedTurns({ history, onOpen, onEvidenceUnavailable, on
           : run.failure ? failures[run.failure] : "The run ended without a saved answer."
         const recoverable = run.status === "stopped" || run.status === "failed" || run.status === "uncertain"
         const retried = history.turns.some(previous => previous.run.retry_of_run_id === run.run_id)
-        return <li key={turn.turn_id} className="space-y-2 border-s-2 border-border ps-3">
+        const citations = evidence && run.answer
+          ? run.answer.blocks.flatMap(block => block.citations)
+          : []
+        const withdrawn = isWithdrawnFailure(run.failure)
+        const hasSourcesAction = run.status === "completed" || withdrawn
+        const sourcesOpen = Boolean(openSources[turn.turn_id])
+        const sourcesButtonId = `sources-btn-${turn.turn_id}`
+        const sourcesPanelId = `sources-panel-${turn.turn_id}`
+        return <li key={turn.turn_id} data-turn-id={turn.turn_id} className="space-y-2 border-s-2 border-border ps-3">
           <p className="text-sm font-medium whitespace-pre-wrap wrap-anywhere">{turn.question}</p>
           <p id={`run-status-${run.run_id}`} tabIndex={-1} role={latest?.turn_id === turn.turn_id ? "status" : undefined} className="text-sm text-muted-foreground wrap-anywhere">{status}</p>
           {run.status === "stopped" && run.execution.possible_dispatch_at && <p className="text-sm text-muted-foreground">Ollama may already have received this question.</p>}
@@ -345,22 +433,51 @@ export function WorkspaceSavedTurns({ history, onOpen, onEvidenceUnavailable, on
               document.getElementById(`run-status-${run.run_id}`)?.focus()
             }
           }}>Stop</Button>}
-          {recoverable && <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="ghost" className="min-h-11" onClick={() => onRestore(turn.question)}>Restore question</Button>
-            {!retried && run.failure !== "evidence_unavailable" && <Button type="button" variant="outline" className="min-h-11" disabled={history.acting || history.active || history.offline} onClick={() => { void history.act("retry", turn) }}>Retry run</Button>}
-          </div>}
           {run.answer?.blocks.length === 0 && <p className="text-sm">The pinned passage could not establish an answer.</p>}
           {evidence && run.answer?.blocks.map((block, index) => <div key={index} className="space-y-1">
             <p className="text-sm leading-6 whitespace-pre-wrap wrap-anywhere">{block.text}</p>
             <ul className="space-y-1">
               {block.citations.map((citation, number) => <li key={number}>
-                <button type="button" aria-disabled={history.offline} className="block min-h-11 w-full rounded-md px-2 py-2 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring" onClick={() => { void history.inspect(turn, onOpen, onEvidenceUnavailable) }}>
+                <button id={`turn-${turn.turn_id}-block-${index}-cite-${number}`} type="button" aria-disabled={history.offline} className="block min-h-11 w-full rounded-md px-2 py-2 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring" onClick={event => { void history.inspect(turn, onOpen, onEvidenceUnavailable, event.currentTarget.id) }}>
                   <span className="block text-xs font-semibold text-primary wrap-anywhere">{evidence.source.title}</span>
                   <span className="block text-xs text-muted-foreground wrap-anywhere">“{citation.quote}”</span>
                 </button>
               </li>)}
             </ul>
           </div>)}
+          {(hasSourcesAction || recoverable) && <div className="flex flex-wrap gap-2">
+            {hasSourcesAction && <Button id={sourcesButtonId} type="button" variant="outline" className="min-h-11 gap-1.5" aria-expanded={sourcesOpen} aria-controls={sourcesOpen ? sourcesPanelId : undefined} onClick={() => toggleSources(turn.turn_id)}>
+              <span>Sources</span>{" "}
+              <span className="text-xs text-muted-foreground tabular-nums">({withdrawn ? "unavailable" : citations.length})</span>
+              <span className="sr-only"> for answer {turn.sequence}: {turn.question}</span>
+            </Button>}
+            {recoverable && <Button type="button" variant="ghost" className="min-h-11" onClick={() => onRestore(turn.question)}>Restore question</Button>}
+            {recoverable && !retried && run.failure !== "evidence_unavailable" && <Button type="button" variant="outline" className="min-h-11" disabled={history.acting || history.active || history.offline} onClick={() => { void history.act("retry", turn) }}>Retry run</Button>}
+          </div>}
+          {hasSourcesAction && sourcesOpen && <div id={sourcesPanelId} className="space-y-1.5 pt-1">
+            {withdrawn ? (
+              <p role="status" className="text-sm text-muted-foreground">Cited evidence is unavailable for this answer.</p>
+            ) : !evidence ? (
+              <p role="status" className="text-sm text-muted-foreground">No source evidence is attached to this answer.</p>
+            ) : citations.length === 0 ? (
+              <div className="space-y-1.5 rounded-md border bg-card/50 p-2.5">
+                <p className="text-sm text-muted-foreground">No citations in this answer.</p>
+                <button id={`sources-${turn.turn_id}-examined`} type="button" aria-disabled={history.offline} className="block min-h-11 w-full rounded-md px-2 py-2 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring" onClick={event => { void history.inspect(turn, onOpen, onEvidenceUnavailable, event.currentTarget.id) }}>
+                  <span className="block text-xs font-semibold text-primary wrap-anywhere">Inspect examined passage · {evidence.source.title}</span>
+                  <span className="block text-xs text-muted-foreground tabular-nums">{citationLocationLabel(evidence)}</span>
+                </button>
+              </div>
+            ) : (
+              <ul aria-label="Cited sources" className="divide-y rounded-md border bg-card/50">
+                {citations.map((citation, index) => <li key={index}>
+                  <button id={`sources-${turn.turn_id}-cite-${index}`} type="button" aria-disabled={history.offline} className="block min-h-11 w-full rounded-md px-2 py-2 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring" onClick={event => { void history.inspect(turn, onOpen, onEvidenceUnavailable, event.currentTarget.id) }}>
+                    <span className="block text-xs font-semibold text-primary wrap-anywhere">{evidence.source.title} · <span className="font-normal text-muted-foreground tabular-nums">{citationLocationLabel(evidence)}</span></span>
+                    <span className="block text-xs text-muted-foreground wrap-anywhere">“{citation.quote}”</span>
+                  </button>
+                </li>)}
+              </ul>
+            )}
+          </div>}
         </li>
       })}
     </ol>

@@ -124,13 +124,15 @@ export function WorkspaceTextSources({ notebookId, selectedId, onSelect, onExpir
   )
 }
 
-export function WorkspaceTextPreview({ notebookId, source, matchBlock, onExpired }: {
+export function WorkspaceTextPreview({ notebookId, source, matchBlock, focusTrigger, onExpired }: {
   notebookId: string
   source: WorkspaceTextSource
   matchBlock?: WorkspaceTextVersion["blocks"][number]
+  focusTrigger?: { count: number; preventScroll: boolean }
   onExpired: () => void
 }) {
-  const { getTextVersion } = useWorkspaceSession().api
+  const session = useWorkspaceSession()
+  const { getTextVersion } = session.api
   const heading = useRef<HTMLHeadingElement>(null)
   const container = useRef<HTMLDivElement>(null)
   const [version, setVersion] = useState<WorkspaceTextVersion | null>(null)
@@ -141,8 +143,14 @@ export function WorkspaceTextPreview({ notebookId, source, matchBlock, onExpired
   const characters = version && match ? Array.from(version.text) : null
 
   useEffect(() => {
-    heading.current?.focus({ preventScroll: true })
-  }, [])
+    if (!focusTrigger?.count) return
+    const preventScroll = focusTrigger.preventScroll
+    const focusHeading = () => {
+      if (heading.current?.getClientRects().length) heading.current.focus({ preventScroll })
+    }
+    const frame = window.requestAnimationFrame(focusHeading)
+    return () => window.cancelAnimationFrame(frame)
+  }, [focusTrigger])
 
   useEffect(() => {
     let pending: AbortController | undefined
@@ -151,11 +159,11 @@ export function WorkspaceTextPreview({ notebookId, source, matchBlock, onExpired
       const request = new AbortController()
       pending = request
       void getTextVersion(notebookId, source, request.signal).then(data => {
-        if (request.signal.aborted) return
+        if (request.signal.aborted || !session.isCurrent()) return
         setError("")
         setVersion(data)
       }).catch(caught => {
-        if (request.signal.aborted) return
+        if (request.signal.aborted || !session.isCurrent()) return
         setVersion(null)
         reportError(caught, onExpired, setError)
       })
@@ -182,11 +190,11 @@ export function WorkspaceTextPreview({ notebookId, source, matchBlock, onExpired
       window.removeEventListener("online", resume)
       document.removeEventListener("visibilitychange", resume)
     }
-  }, [getTextVersion, notebookId, source, onExpired, attempt])
+  }, [getTextVersion, notebookId, source, onExpired, attempt, session])
 
   return (
     <div ref={container} className="space-y-3">
-      <h2 ref={heading} tabIndex={-1} className="rounded text-xl font-semibold">{error ? "Source unavailable" : source.title}</h2>
+      <h2 ref={heading} tabIndex={-1} className="rounded text-xl font-semibold focus-visible:outline-2 focus-visible:outline-ring">{error ? "Source unavailable" : source.title}</h2>
       {!error && <p className="text-sm text-muted-foreground">{source.format === "markdown" ? "Markdown source" : "Plain text"}</p>}
       {error ? (
         <>

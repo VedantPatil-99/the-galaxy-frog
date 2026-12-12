@@ -130,16 +130,19 @@ export function WorkspaceDocuments({ notebookId, selectedId, onSelect, onExpired
   )
 }
 
-export function WorkspaceDocumentPreview({ notebookId, source, match, onExpired }: {
+export function WorkspaceDocumentPreview({ notebookId, source, match, focusTrigger, onExpired }: {
   notebookId: string
   source: WorkspaceDocument
   match?: { section_number: number; block: { text: string }; kind: "document" | "page_ocr" }
+  focusTrigger?: { count: number; preventScroll: boolean }
   onExpired: () => void
 }) {
   const session = useWorkspaceSession()
   const { getDocumentSection, getDocumentPageImage } = session.api
   const heading = useRef<HTMLHeadingElement>(null)
-  const [page, setPage] = useState(match?.section_number ?? 1)
+  const pageKey = `${source.source_id}:${match?.section_number ?? 1}:${focusTrigger?.count ?? 0}`
+  const [pageState, setPageState] = useState<{ key: string; value: number }>({ key: pageKey, value: match?.section_number ?? 1 })
+  const page = pageState.key === pageKey ? pageState.value : (match?.section_number ?? 1)
   const [section, setSection] = useState<WorkspaceDocumentSection | null>(null)
   const [loadError, setLoadError] = useState("")
   const [imageError, setImageError] = useState(false)
@@ -149,17 +152,30 @@ export function WorkspaceDocumentPreview({ notebookId, source, match, onExpired 
   const pdf = source.format === "pdf"
   const current = section?.section_number === page ? section : null
 
-  useEffect(() => { heading.current?.focus({ preventScroll: true }) }, [])
+  useEffect(() => {
+    if (!focusTrigger?.count) return
+    const preventScroll = focusTrigger.preventScroll
+    const frame = window.requestAnimationFrame(() => {
+      if (heading.current?.getClientRects().length) heading.current.focus({ preventScroll })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [focusTrigger])
 
   useEffect(() => {
     const request = new AbortController()
     void getDocumentSection(notebookId, source, page, request.signal).then(data => {
-      if (!request.signal.aborted) setSection(data)
+      if (!request.signal.aborted && session.isCurrent()) {
+        setLoadError("")
+        setSection(data)
+      }
     }).catch(error => {
-      if (!request.signal.aborted) handleError(error, onExpired, setLoadError)
+      if (!request.signal.aborted && session.isCurrent()) {
+        setSection(null)
+        handleError(error, onExpired, setLoadError)
+      }
     })
     return () => request.abort()
-  }, [notebookId, source, page, onExpired, attempt, getDocumentSection])
+  }, [notebookId, source, page, onExpired, attempt, getDocumentSection, session])
 
   useEffect(() => {
     if (!pdf) return
@@ -173,9 +189,13 @@ export function WorkspaceDocumentPreview({ notebookId, source, match, onExpired 
     void getDocumentPageImage(notebookId, source, page, request.signal).then(blob => {
       if (request.signal.aborted || !session.isCurrent()) return
       url = URL.createObjectURL(blob)
+      setImageError(false)
       setImage({ page, url })
     }).catch(error => {
-      if (!request.signal.aborted) handleError(error, onExpired, () => setImageError(true))
+      if (!request.signal.aborted && session.isCurrent()) {
+        setImage(null)
+        handleError(error, onExpired, () => setImageError(true))
+      }
     })
     return () => {
       session.signal.removeEventListener("abort", release)
@@ -187,7 +207,7 @@ export function WorkspaceDocumentPreview({ notebookId, source, match, onExpired 
     setLoadError("")
     setImageError(false)
     setImage(null)
-    setPage(next)
+    setPageState({ key: pageKey, value: next })
   }
 
   const text = loadError ? (
@@ -201,12 +221,12 @@ export function WorkspaceDocumentPreview({ notebookId, source, match, onExpired 
 
   return (
     <div className="space-y-3">
-      <h2 ref={heading} tabIndex={-1} className="rounded text-xl font-semibold">{source.filename}</h2>
+      <h2 ref={heading} tabIndex={-1} className="rounded text-xl font-semibold focus-visible:outline-2 focus-visible:outline-ring">{source.filename}</h2>
       <p className="text-sm text-muted-foreground">
         {formatLabel[source.format]}
         {source.pages_without_text ? ` · ${source.pages_without_text} ${source.pages_without_text === 1 ? "page" : "pages"} without extractable text` : ""}
       </p>
-      {match && page === match.section_number ? <div className="border-s-2 border-primary ps-3">
+      {match && page === match.section_number && current && !loadError ? <div className="border-s-2 border-primary ps-3">
         <p className="text-xs text-muted-foreground">{match.kind === "page_ocr" ? `Matching OCR text on page ${page}` : pdf ? `Match on page ${page}` : "Matching passage"}</p>
         <p className="text-sm leading-6 whitespace-pre-wrap wrap-anywhere">{match.block.text}</p>
       </div> : null}

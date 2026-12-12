@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Disclosure } from "@/components/ui/disclosure"
 import { WorkspaceChatPicker } from "@/components/workspace-chat-picker"
 import { ElapsedBadge, EvidenceMatchButton, evidenceId, location, sourceTitle } from "@/components/workspace-evidence-display"
-import { WorkspaceSavedTurns, useWorkspaceTurns } from "@/components/workspace-saved-turns"
+import { WorkspaceSavedTurns, type CitationInspectOrigin, useWorkspaceTurns } from "@/components/workspace-saved-turns"
 import { ApiClientError } from "@/lib/api/client"
 import type { WorkspaceAnswer, WorkspaceChat, WorkspaceSearchHit, WorkspaceTextSource, WorkspaceTurnIntent } from "@/lib/api/workspace"
 import { useWorkspaceSession } from "@/lib/workspace-session-context"
@@ -25,7 +25,7 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
   draftFlushRef: DraftFlushRef
   onDraftPresence: (chatId: string, present: boolean) => void
   onConsumed: (blockId: string) => void
-  onOpen: (hit: WorkspaceSearchHit) => void
+  onOpen: (hit: WorkspaceSearchHit, origin?: CitationInspectOrigin) => void
   onEvidenceUnavailable: (source: WorkspaceTextSource) => void
   onExpired: () => void
 }) {
@@ -40,7 +40,7 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
   const [result, setResult] = useState<{ question: string; answer: WorkspaceAnswer; elapsed: number } | null>(null)
   const chatId = chat?.chat_id ?? ""
   const [replay, setReplay] = useState(() => chatId ? readPendingTurn(accountId, notebookId, chatId) : null)
-  const history = useWorkspaceTurns(notebookId, chat?.chat_id)
+  const history = useWorkspaceTurns(notebookId, chat?.chat_id, onExpired)
   const hasDraft = Boolean(draft.text.trim())
   const passage = chat && selected.length === 1 && selected[0].kind === "text" ? selected[0] : null
 
@@ -194,7 +194,7 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
               <ul className="space-y-1">
                 {block.citations.map((citation, citationIndex) => (
                   <li key={`${evidenceId(citation.evidence)}-${citationIndex}`}>
-                    <button type="button" onClick={() => onOpen(citation.evidence)} className="block min-h-11 w-full rounded-md px-2 py-2 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
+                    <button id={`${field}-ans-${blockIndex}-cite-${citationIndex}`} type="button" onClick={event => onOpen(citation.evidence, { invokerId: event.currentTarget.id, label: sourceTitle(citation.evidence) })} className="block min-h-11 w-full rounded-md px-2 py-2 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
                       <span className="block text-xs font-semibold text-primary wrap-anywhere">{sourceTitle(citation.evidence)} · {location(citation.evidence)}</span>
                       <span className="block text-xs leading-5 text-muted-foreground wrap-anywhere">“{citation.quote}”</span>
                     </button>
@@ -214,12 +214,13 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
   )
 }
 
-export function WorkspaceSourceSearch({ accountId, notebookId, draftFlushRef, onOpen, onEvidenceUnavailable, onExpired }: {
+export function WorkspaceSourceSearch({ accountId, notebookId, draftFlushRef, onOpen, onEvidenceUnavailable, onChatChange, onExpired }: {
   accountId: string
   notebookId: string
   draftFlushRef: DraftFlushRef
-  onOpen: (hit: WorkspaceSearchHit) => void
+  onOpen: (hit: WorkspaceSearchHit, origin?: CitationInspectOrigin) => void
   onEvidenceUnavailable: (source: WorkspaceTextSource) => void
+  onChatChange?: () => void
   onExpired: () => void
 }) {
   const { searchWorkspaceSources } = useWorkspaceSession().api
@@ -234,9 +235,16 @@ export function WorkspaceSourceSearch({ accountId, notebookId, draftFlushRef, on
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
 
+  const onChatChangeRef = useRef(onChatChange)
+  useEffect(() => {
+    onChatChangeRef.current = onChatChange
+  }, [onChatChange])
   useEffect(() => () => request.current?.abort(), [])
   const selectChat = useCallback((next: WorkspaceChat | null) => {
-    if (chatSelection.current !== (next?.chat_id ?? null)) setSelected([])
+    if (chatSelection.current !== (next?.chat_id ?? null)) {
+      setSelected([])
+      onChatChangeRef.current?.()
+    }
     chatSelection.current = next?.chat_id ?? null
     setChat(next)
   }, [])
