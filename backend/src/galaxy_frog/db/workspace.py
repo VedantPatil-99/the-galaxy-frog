@@ -4,18 +4,20 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, select, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
 from galaxy_frog.db.models import Base
 from galaxy_frog.domain.workspace import Notebook, NotebookDraft, NotebookNotFound, WorkspaceAccount
+from galaxy_frog.domain.workspace_run_options import WorkspaceRunExecutionConfig
 
 
 class WorkspaceAccountRow(Base):
     __tablename__ = "workspace_accounts"
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
+    default_run_preferences: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -63,7 +65,11 @@ class WorkspaceRepository:
 
         await self.session.execute(
             insert(WorkspaceAccountRow)
-            .values(id=account_id, created_at=datetime.now(UTC))
+            .values(
+                id=account_id,
+                default_run_preferences=WorkspaceRunExecutionConfig().model_dump(mode="json"),
+                created_at=datetime.now(UTC),
+            )
             .on_conflict_do_nothing(index_elements=[WorkspaceAccountRow.id])
         )
         row = (
@@ -72,6 +78,15 @@ class WorkspaceRepository:
             )
         ).scalar_one()
         return WorkspaceAccount(account_id=row.id, created_at=row.created_at)
+
+    async def set_default_run_preferences(
+        self, account_id: UUID, execution: WorkspaceRunExecutionConfig
+    ) -> WorkspaceRunExecutionConfig:
+        row = await self.session.get(WorkspaceAccountRow, account_id)
+        assert row is not None
+        row.default_run_preferences = execution.model_dump(mode="json")
+        await self.session.flush()
+        return execution
 
     async def create_notebook(self, owner_id: UUID, draft: NotebookDraft) -> Notebook:
         """Create for an already registered account; the database enforces that relation."""

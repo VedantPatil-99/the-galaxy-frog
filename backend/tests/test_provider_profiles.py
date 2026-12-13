@@ -69,10 +69,11 @@ class ProfileSession:
             {"local": "pinned"},
         ),
         (b" " * 262_145, 200, {}),
+        (b'{"models":[]}', 200, {}),
         (b"{}", 503, {}),
         (b"invalid JSON", 200, {}),
     ],
-    ids=["only-local", "oversized", "http-error", "invalid-json"],
+    ids=["only-local", "oversized", "empty-models", "http-error", "invalid-json"],
 )
 @pytest.mark.asyncio
 async def test_ollama_probe_allows_only_local_models_with_revisions(
@@ -94,7 +95,14 @@ async def test_ollama_probe_allows_only_local_models_with_revisions(
     monkeypatch.setattr(provider_registry.httpx, "AsyncClient", client)
     assert await provider_registry.probe_ollama_models("https://remote.example") == {}
     assert await provider_registry.probe_ollama_models("http://127.0.0.1:11434") == expected
-    assert requests == ["http://127.0.0.1:11434/api/tags"]
+    if expected or body == b'{"models":[]}':
+        assert await provider_registry.inspect_ollama_models("http://127.0.0.1:11434") == expected
+    else:
+        with pytest.raises(provider_registry.OllamaProbeError):
+            await provider_registry.inspect_ollama_models("http://127.0.0.1:11434")
+    with pytest.raises(provider_registry.OllamaProbeError):
+        await provider_registry.inspect_ollama_models("https://remote.example")
+    assert requests == ["http://127.0.0.1:11434/api/tags", "http://127.0.0.1:11434/api/tags"]
 
 
 @pytest.mark.asyncio

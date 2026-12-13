@@ -9,6 +9,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from galaxy_frog.domain.generation.workspace_answer import WorkspaceAnswerDraft
 from galaxy_frog.domain.workspace_chat import PromptText
+from galaxy_frog.domain.workspace_run_options import (
+    WorkspaceAutomaticPolicy,
+    WorkspaceExecutionMode,
+    WorkspaceRunExecutionConfig,
+)
 from galaxy_frog.domain.workspace_text import WorkspaceTextSource
 
 TerminalRunStatus = Literal["completed", "stopped", "failed", "uncertain"]
@@ -40,6 +45,10 @@ class WorkspaceTurnSubmit(BaseModel):
     question: PromptText
     draft_revision: Annotated[int, Field(strict=True, ge=0, lt=2_147_483_647)]
     passage: WorkspacePassagePin
+    execution: WorkspaceRunExecutionConfig | None = None
+    pending_settings_revision: Annotated[int, Field(strict=True, ge=0, lt=2_147_483_647)] | None = (
+        None
+    )
 
     @field_validator("question")
     @classmethod
@@ -66,6 +75,8 @@ class WorkspaceLocalRunSettings(BaseModel):
     policy: Literal["local-pasted-text-v1"] = "local-pasted-text-v1"
     model: str
     required_revision: str | None
+    execution_mode: WorkspaceExecutionMode = "automatic"
+    automatic_policy: WorkspaceAutomaticPolicy = "local_only"
 
 
 class WorkspaceRunEvidence(BaseModel):

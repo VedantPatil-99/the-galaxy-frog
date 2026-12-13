@@ -6,6 +6,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from galaxy_frog.domain.workspace_run_options import (
+    WorkspaceChatPreferences,
+    WorkspacePendingRunSettings,
+)
+
 ChatTitle = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=120, pattern=r"^[^\x00]+$"),
@@ -39,6 +44,8 @@ class WorkspaceChatSummary(WorkspaceChatName):
 
 class WorkspaceChat(WorkspaceChatSummary):
     draft: WorkspacePromptDraft
+    preferences: WorkspaceChatPreferences
+    pending_settings: WorkspacePendingRunSettings
 
 
 class WorkspaceChatNotFound(Exception):

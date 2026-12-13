@@ -5044,6 +5044,79 @@
         "title": "WorkspaceAnswerTimings",
         "type": "object"
       },
+      "WorkspaceAutomaticPolicyOption": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate_order": {
+            "items": {
+              "enum": [
+                "ollama",
+                "gemini"
+              ],
+              "type": "string"
+            },
+            "title": "Candidate Order",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "policy": {
+            "enum": [
+              "local_only",
+              "local_with_cloud_fallback"
+            ],
+            "title": "Policy",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "unavailable",
+              "incompatible",
+              "policy_excluded"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "policy",
+          "label",
+          "description",
+          "status",
+          "candidate_order"
+        ],
+        "title": "WorkspaceAutomaticPolicyOption",
+        "type": "object"
+      },
       "WorkspaceChat": {
         "additionalProperties": false,
         "properties": {
@@ -5064,6 +5137,12 @@
             "title": "Has Draft",
             "type": "boolean"
           },
+          "pending_settings": {
+            "$ref": "#/components/schemas/WorkspacePendingRunSettings"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/WorkspaceChatPreferences"
+          },
           "title": {
             "maxLength": 120,
             "minLength": 1,
@@ -5083,7 +5162,9 @@
           "has_draft",
           "created_at",
           "updated_at",
-          "draft"
+          "draft",
+          "preferences",
+          "pending_settings"
         ],
         "title": "WorkspaceChat",
         "type": "object"
@@ -5155,6 +5236,52 @@
           "title"
         ],
         "title": "WorkspaceChatName",
+        "type": "object"
+      },
+      "WorkspaceChatPreferences": {
+        "additionalProperties": false,
+        "properties": {
+          "execution": {
+            "$ref": "#/components/schemas/WorkspaceRunExecutionConfig"
+          },
+          "revision": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "execution",
+          "revision",
+          "updated_at"
+        ],
+        "title": "WorkspaceChatPreferences",
+        "type": "object"
+      },
+      "WorkspaceChatPreferencesUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "execution": {
+            "$ref": "#/components/schemas/WorkspaceRunExecutionConfig"
+          },
+          "expected_revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "execution",
+          "expected_revision"
+        ],
+        "title": "WorkspaceChatPreferencesUpdate",
         "type": "object"
       },
       "WorkspaceChatSummary": {
@@ -5474,6 +5601,24 @@
       },
       "WorkspaceLocalRunSettings": {
         "properties": {
+          "automatic_policy": {
+            "default": "local_only",
+            "enum": [
+              "local_only",
+              "local_with_cloud_fallback"
+            ],
+            "title": "Automatic Policy",
+            "type": "string"
+          },
+          "execution_mode": {
+            "default": "automatic",
+            "enum": [
+              "automatic",
+              "manual"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
           "model": {
             "title": "Model",
             "type": "string"
@@ -5721,6 +5866,58 @@
         "title": "WorkspacePassagePin",
         "type": "object"
       },
+      "WorkspacePendingRunSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRunExecutionConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "WorkspacePendingRunSettings",
+        "type": "object"
+      },
+      "WorkspacePendingRunSettingsUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRunExecutionConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "WorkspacePendingRunSettingsUpdate",
+        "type": "object"
+      },
       "WorkspacePromptDraft": {
         "additionalProperties": false,
         "properties": {
@@ -5742,6 +5939,126 @@
           "revision"
         ],
         "title": "WorkspacePromptDraft",
+        "type": "object"
+      },
+      "WorkspaceRunCandidateOption": {
+        "additionalProperties": false,
+        "properties": {
+          "available_under_automatic": {
+            "title": "Available Under Automatic",
+            "type": "boolean"
+          },
+          "available_under_manual": {
+            "title": "Available Under Manual",
+            "type": "boolean"
+          },
+          "installed_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed Revision"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "ollama",
+              "gemini"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          },
+          "required_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Revision"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "unavailable",
+              "incompatible",
+              "policy_excluded"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "label",
+          "model",
+          "status",
+          "available_under_automatic",
+          "available_under_manual"
+        ],
+        "title": "WorkspaceRunCandidateOption",
+        "type": "object"
+      },
+      "WorkspaceRunCapabilities": {
+        "additionalProperties": false,
+        "properties": {
+          "supports_cloud_fallback": {
+            "default": false,
+            "title": "Supports Cloud Fallback",
+            "type": "boolean"
+          },
+          "supports_manual_cloud": {
+            "default": false,
+            "title": "Supports Manual Cloud",
+            "type": "boolean"
+          },
+          "supports_response_options": {
+            "default": false,
+            "title": "Supports Response Options",
+            "type": "boolean"
+          },
+          "unsupported_notice": {
+            "default": "Response style and retrieval depth are controlled by server policy.",
+            "title": "Unsupported Notice",
+            "type": "string"
+          }
+        },
+        "title": "WorkspaceRunCapabilities",
         "type": "object"
       },
       "WorkspaceRunEvidence": {
@@ -5777,6 +6094,41 @@
         "title": "WorkspaceRunEvidence",
         "type": "object"
       },
+      "WorkspaceRunExecutionConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "automatic_policy": {
+            "default": "local_only",
+            "enum": [
+              "local_only",
+              "local_with_cloud_fallback"
+            ],
+            "title": "Automatic Policy",
+            "type": "string"
+          },
+          "manual_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRunTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "default": "automatic",
+            "enum": [
+              "automatic",
+              "manual"
+            ],
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "title": "WorkspaceRunExecutionConfig",
+        "type": "object"
+      },
       "WorkspaceRunExecutionView": {
         "properties": {
           "claims": {
@@ -5803,6 +6155,106 @@
         "title": "WorkspaceRunExecutionView",
         "type": "object"
       },
+      "WorkspaceRunOptionsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "automatic_policies": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceAutomaticPolicyOption"
+            },
+            "title": "Automatic Policies",
+            "type": "array"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceRunCandidateOption"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/WorkspaceRunCapabilities"
+          },
+          "chat_id": {
+            "format": "uuid",
+            "title": "Chat Id",
+            "type": "string"
+          },
+          "effective_execution": {
+            "$ref": "#/components/schemas/WorkspaceRunExecutionConfig"
+          },
+          "effective_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Reason"
+          },
+          "effective_reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Reason Code"
+          },
+          "effective_status": {
+            "enum": [
+              "ready",
+              "unavailable",
+              "incompatible",
+              "policy_excluded"
+            ],
+            "title": "Effective Status",
+            "type": "string"
+          },
+          "effective_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRunTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence_summary": {
+            "title": "Evidence Summary",
+            "type": "string"
+          },
+          "has_pending_override": {
+            "title": "Has Pending Override",
+            "type": "boolean"
+          },
+          "pending_settings": {
+            "$ref": "#/components/schemas/WorkspacePendingRunSettings"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/WorkspaceChatPreferences"
+          }
+        },
+        "required": [
+          "chat_id",
+          "effective_execution",
+          "has_pending_override",
+          "effective_status",
+          "preferences",
+          "pending_settings",
+          "capabilities",
+          "automatic_policies",
+          "candidates",
+          "evidence_summary"
+        ],
+        "title": "WorkspaceRunOptionsResponse",
+        "type": "object"
+      },
       "WorkspaceRunRetry": {
         "additionalProperties": false,
         "properties": {
@@ -5816,6 +6268,44 @@
           "submission_key"
         ],
         "title": "WorkspaceRunRetry",
+        "type": "object"
+      },
+      "WorkspaceRunTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "ollama",
+              "gemini"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "required_revision": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Revision"
+          }
+        },
+        "required": [
+          "provider",
+          "model"
+        ],
+        "title": "WorkspaceRunTarget",
         "type": "object"
       },
       "WorkspaceRunView": {
@@ -6640,8 +7130,31 @@
             "title": "Draft Revision",
             "type": "integer"
           },
+          "execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRunExecutionConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "passage": {
             "$ref": "#/components/schemas/WorkspacePassagePin"
+          },
+          "pending_settings_revision": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Settings Revision"
           },
           "question": {
             "maxLength": 1000,
@@ -9867,6 +10380,340 @@
           }
         ],
         "summary": "Save Draft",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/pending-settings": {
+      "put": {
+        "operationId": "save_pending_settings_v1_workspace_notebooks__notebook_id__chats__chat_id__pending_settings_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "notebook_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Notebook Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspacePendingRunSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspacePendingRunSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "WorkspaceBearer": []
+          }
+        ],
+        "summary": "Save Pending Settings",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/preferences": {
+      "put": {
+        "operationId": "save_preferences_v1_workspace_notebooks__notebook_id__chats__chat_id__preferences_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "notebook_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Notebook Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceChatPreferencesUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceChat"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "WorkspaceBearer": []
+          }
+        ],
+        "summary": "Save Preferences",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/run-options": {
+      "get": {
+        "operationId": "get_run_options_v1_workspace_notebooks__notebook_id__chats__chat_id__run_options_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "notebook_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Notebook Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceRunOptionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "WorkspaceBearer": []
+          }
+        ],
+        "summary": "Get Run Options",
         "tags": [
           "workspace"
         ]
