@@ -105,3 +105,11 @@ Existing browser citation actions re-read the authenticated run before opening a
 Source access is also checked by the exact-version preview endpoint. The full erasure workflow
 and its impact preview remain later work. Durable generation still accepts only one pinned
 pasted-text passage.
+
+
+## Addendum — Issue `#33` (`20261213_0031`): Per-Account Defaults & Per-Chat Run Configuration
+
+- `workspace_accounts` gains `default_run_preferences` (`JSONB`), snapshotted into `workspace_chats.preferences` (revisioned by `preferences_revision` + `preferences_updated_at`) when new chats are created so existing chats never leak preferences into new chats or sibling chats.
+- `workspace_chats` gains `pending_settings` (`JSONB`, nullable) and `pending_settings_revision` for explicit next-question overrides applied without mutating remembered chat `preferences`.
+- `WorkspaceChat` (`draft` kept strictly unchanged as `{text, revision}`) exposes `preferences` and `pending_settings`. Dedicated endpoints `GET /run-options`, `PUT /pending-settings`, and `PUT /preferences` enforce owner scoping (`404`), policy/capability gating (`409`), and optimistic revision concurrency (`409`).
+- `WorkspaceTurnSubmit` accepts optional `execution` and `pending_settings_revision` (both bound into `fingerprint()`). Submitting a turn clears `pending_settings` (bumping `pending_settings_revision`) while keeping remembered `preferences` and prior runs' `settings` snapshots untouched; idempotent retries of an identical `submission_key` succeed even after `pending_settings_revision` advances.

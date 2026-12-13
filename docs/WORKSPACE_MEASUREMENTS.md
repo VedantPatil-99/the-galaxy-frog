@@ -482,3 +482,17 @@ errors), `next typegen` + `tsc --noEmit`, `bun run test:web` (70 passed across 1
 passed, 4 skipped optional provider tests, 100.00% statement/branch coverage across 11,711
 statements and 2,674 branches), and all three headless Chrome test scripts. Live NVDA/Narrator
 screen-reader manual passes remain outside this automated run.
+
+
+## W4.2 Configure local execution and remember chat preferences
+
+Measured 2026-12-13 on branch `feat/w42-configure-local`.
+
+- **Environment & Workload**: Windows host + PostgreSQL 17 (`127.0.0.1:5432/galaxy_frog_w42_antigravity`, Alembic head `20261213_0031`), fake local Ollama server (`fixture-local:4b`, `fixture-digest`, plus incompatible `bge-m3:latest`), Next.js 16.3.3 production build, headless Chrome (1440×960, 768×900, 390×844, 320×640; light & dark themes). External Gemini/cloud calls = `0`.
+- **Verification Coverage & Timing**:
+  - Backend full suite (`RUN_DATABASE_INTEGRATION=1 uv run --no-sync --directory backend python -m pytest`): `1728 passed, 4 skipped` in `109.90s`; statement + branch coverage `100.00%` (`12069` statements, `2766` branches, `0` missed, `205` files complete, including real `httpx.ConnectError` `ollama_unreachable` probing via `inspect_ollama_models`).
+  - Migration `20261213_0031_workspace_chat_preferences`: clean `upgrade` -> `downgrade 20261124_0030` -> `upgrade` against PostgreSQL.
+  - Web unit tests (`bun run test:web`): `77 passed, 0 failed` (`430` assertions across `19` files in `1.40s`, including `parseWorkspaceRunExecutionConfig` and `workspace-draft-recovery` execution persistence).
+  - Chrome E2E (`scripts/workspace-configure-local.ts`): `PASS` covering modal entry/Escape/Cancel focus return, ArrowRight keyboard switching, disabled incompatible/excluded options with `aria-describedby`, `.workspace-portal` computed CSS tokens in light (`rgb(24, 109, 101)`) and dark (`rgb(143, 209, 193)`) themes, `0` horizontal overflow (`320–1440px`), pending override recovery across reload + offline/online sync, full-reload dropped-ack `Manual` replay, one-shot reset after confirmed turn, per-chat Remember isolation, per-account `localStorage` isolation, conflict edit preservation + reload, Restore question guard, real `ollama_unreachable` blocking, and `0` Gemini network requests.
+  - Regression E2E (`workspace-account-isolation.ts`, `workspace-durable-ollama.ts`, `workspace-inspect-citations.ts`) + contracts/format/lint/typecheck/build/`pre_commit`: all `PASS`.
+- **Boundaries & Caveats**: Local provider behavior validated using fake Ollama HTTP/worker test doubles; cloud Gemini execution (`#35`–`#37`) and automatic fallback (`#37`) remain gated and excluded from this measurement.

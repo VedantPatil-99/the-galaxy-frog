@@ -875,6 +875,15 @@ See [the workspace plan](docs/WORKSPACE_REDESIGN_PLAN.md),
       `Escape` focus restoration across Notebook, Focus, and mobile `390px`/`320px`,
       plus fail-closed withdrawal and `403`/`404` cleanup). See the
       [verification](docs/WORKSPACE_MEASUREMENTS.md#w42-inspect-saved-citations).
+    - [#33](https://github.com/VedantPatil-99/the-galaxy-frog/issues/33) delivered
+      per-account `default_run_preferences`, per-chat remembered `preferences` and
+      one-off `pending_settings` (with `GET /run-options`, `PUT /pending-settings`,
+      `PUT /preferences`, migration `20261213_0031`), a centered Base UI `Configure Run`
+      modal supporting `Automatic (Local only)` and exact `Manual` Ollama model
+      selection without unsupported knobs or silent model substitution, unchecked-by-default
+      `Remember for this chat`, per-account browser recovery across reload, conflict
+      preservation, `Restore question` config restoration/guard, and zero cloud calls.
+      See the [verification](docs/WORKSPACE_MEASUREMENTS.md#w42-configure-local-execution-and-remember-chat-preferences).
   - [ ] W4.3 — Chat groups and organization, branching, and answer revisions.
   - [ ] W4.4 — Bounded context summaries and chat workflow acceptance.
 - [ ] W5 — Frog Memory with provenance, retention, and deletion.
@@ -883,7 +892,7 @@ See [the workspace plan](docs/WORKSPACE_REDESIGN_PLAN.md),
 - [ ] W8 — Sharing, revocation, usage limits, and hosted beta.
 - [ ] W9 — Public release checks for capacity, abuse, email delivery, accessibility, and recovery.
 
-W3 and W4.1, including draft recovery and chat navigation, passed locally. W4.2 is in progress; Issues #28–#32 are complete and #33–#38 remain open.
+W3 and W4.1, including draft recovery and chat navigation, passed locally. W4.2 is in progress; Issues #28–#33 are complete and #34–#38 remain open.
 Record measurements as each packet is implemented and tested in
 [Workspace measurements](docs/WORKSPACE_MEASUREMENTS.md).
 The user confirmed W2 live browser acceptance on 2026-11-22. The separate Supabase project
