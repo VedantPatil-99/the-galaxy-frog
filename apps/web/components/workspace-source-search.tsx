@@ -6,15 +6,78 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { Button } from "@/components/ui/button"
 import { Disclosure } from "@/components/ui/disclosure"
 import { WorkspaceChatPicker } from "@/components/workspace-chat-picker"
+import { evaluateDraftStatus, WorkspaceConfigureRunModal } from "@/components/workspace-configure-run-modal"
 import { ElapsedBadge, EvidenceMatchButton, evidenceId, location, sourceTitle } from "@/components/workspace-evidence-display"
 import { WorkspaceSavedTurns, type CitationInspectOrigin, useWorkspaceTurns } from "@/components/workspace-saved-turns"
 import { ApiClientError } from "@/lib/api/client"
-import type { WorkspaceAnswer, WorkspaceChat, WorkspaceSearchHit, WorkspaceTextSource, WorkspaceTurnIntent } from "@/lib/api/workspace"
+import type {
+  WorkspaceAnswer,
+  WorkspaceChat,
+  WorkspaceChatPreferences,
+  WorkspacePendingRunSettings,
+  WorkspaceRunExecutionConfig,
+  WorkspaceRunOptionsResponse,
+  WorkspaceSearchHit,
+  WorkspaceTextSource,
+  WorkspaceTurn,
+  WorkspaceTurnIntent,
+} from "@/lib/api/workspace"
 import { useWorkspaceSession } from "@/lib/workspace-session-context"
 import { useWorkspaceDraft, type DraftFlushRef } from "@/lib/use-workspace-draft"
 import { readPendingTurn, writePendingTurn } from "@/lib/workspace-draft-recovery"
+import {
+  clearPendingRunSettingsRecovery,
+  readPendingRunSettingsRecovery,
+  writePendingRunSettingsRecovery,
+} from "@/lib/workspace-pending-settings-recovery"
 
 const maxPassages = 6
+
+function executionLabel(execution: WorkspaceRunExecutionConfig): string {
+  if (execution.mode === "manual" && execution.manual_target) {
+    const providerName = execution.manual_target.provider === "ollama" ? "Ollama" : "Gemini"
+    return `Manual · ${providerName} · ${execution.manual_target.model}`
+  }
+  return execution.automatic_policy === "local_with_cloud_fallback"
+    ? "Automatic · Local with Gemini fallback"
+    : "Automatic · Local only"
+}
+
+function executionsEqual(
+  left: WorkspaceRunExecutionConfig | null | undefined,
+  right: WorkspaceRunExecutionConfig | null | undefined,
+): boolean {
+  if (!left || !right) return left === right
+  return (
+    left.mode === right.mode &&
+    left.automatic_policy === right.automatic_policy &&
+    left.manual_target?.provider === right.manual_target?.provider &&
+    left.manual_target?.model === right.manual_target?.model &&
+    (left.manual_target?.required_revision ?? null) === (right.manual_target?.required_revision ?? null)
+  )
+}
+
+function executionFromSavedSettings(
+  settings: WorkspaceTurn["run"]["settings"] | undefined,
+): WorkspaceRunExecutionConfig | null {
+  if (!settings) return null
+  if (settings.execution_mode === "manual") {
+    return {
+      mode: "manual",
+      automatic_policy: settings.automatic_policy ?? "local_only",
+      manual_target: {
+        provider: settings.provider,
+        model: settings.model,
+        required_revision: settings.required_revision ?? null,
+      },
+    }
+  }
+  return {
+    mode: "automatic",
+    automatic_policy: settings.automatic_policy ?? "local_only",
+    manual_target: null,
+  }
+}
 
 function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, draftFlushRef, onDraftPresence, onConsumed, onOpen, onEvidenceUnavailable, onExpired }: {
   accountId: string
@@ -29,9 +92,18 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
   onEvidenceUnavailable: (source: WorkspaceTextSource) => void
   onExpired: () => void
 }) {
-  const { answerWorkspaceQuestion, submitWorkspaceTurn } = useWorkspaceSession().api
+  const {
+    answerWorkspaceQuestion,
+    getWorkspaceChat,
+    getWorkspaceRunOptions,
+    saveWorkspaceChatPreferences,
+    saveWorkspacePendingRunSettings,
+    submitWorkspaceTurn,
+  } = useWorkspaceSession().api
   const field = useId()
   const request = useRef<AbortController | null>(null)
+  const optionsRequest = useRef<AbortController | null>(null)
+  const configureButtonRef = useRef<HTMLButtonElement | null>(null)
   const draft = useWorkspaceDraft({
     accountId, notebookId, chatId: chat?.chat_id, initial: chat?.draft, draftFlushRef, onExpired,
   })
@@ -40,12 +112,251 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
   const [result, setResult] = useState<{ question: string; answer: WorkspaceAnswer; elapsed: number } | null>(null)
   const chatId = chat?.chat_id ?? ""
   const [replay, setReplay] = useState(() => chatId ? readPendingTurn(accountId, notebookId, chatId) : null)
+  const [preferences, setPreferences] = useState<WorkspaceChatPreferences | null>(() => chat?.preferences ?? null)
+  const [serverPending, setServerPending] = useState<WorkspacePendingRunSettings | null>(() => chat?.pending_settings ?? null)
+  const [localPendingOverride, setLocalPendingOverride] = useState<WorkspaceRunExecutionConfig | null>(() => {
+    if (!chat || !chatId) return null
+    const recovered = readPendingRunSettingsRecovery({ accountId, notebookId, chatId })
+    if (!recovered || !recovered.execution) return null
+    if (
+      recovered.basePreferencesRevision !== chat.preferences.revision ||
+      recovered.basePendingRevision !== chat.pending_settings.revision
+    ) {
+      return null
+    }
+    return recovered.execution
+  })
+  const [configureOpen, setConfigureOpen] = useState(false)
+  const [runOptions, setRunOptions] = useState<WorkspaceRunOptionsResponse | null>(null)
+  const [runOptionsLoading, setRunOptionsLoading] = useState(false)
+  const [runOptionsError, setRunOptionsError] = useState<string | null>(null)
+  const [savingConfig, setSavingConfig] = useState(false)
+  const [saveConfigError, setSaveConfigError] = useState<{ code: string | null; message: string } | null>(null)
+  const configureOpenRef = useRef(configureOpen)
+  const localOverrideRef = useRef(localPendingOverride)
+  const serverPendingRef = useRef(serverPending)
+  const preferencesRef = useRef(preferences)
+  useEffect(() => {
+    configureOpenRef.current = configureOpen
+    localOverrideRef.current = localPendingOverride
+    serverPendingRef.current = serverPending
+    preferencesRef.current = preferences
+  }, [configureOpen, localPendingOverride, serverPending, preferences])
   const history = useWorkspaceTurns(notebookId, chat?.chat_id, onExpired)
   const hasDraft = Boolean(draft.text.trim())
   const passage = chat && selected.length === 1 && selected[0].kind === "text" ? selected[0] : null
+  const activeExecution: WorkspaceRunExecutionConfig =
+    localPendingOverride ??
+    serverPending?.execution ??
+    preferences?.execution ?? { mode: "automatic", automatic_policy: "local_only", manual_target: null }
+  const hasPendingOverride = Boolean(localPendingOverride ?? serverPending?.execution)
+  const effectiveOptionsStatus = localPendingOverride
+    ? (runOptions ? evaluateDraftStatus(runOptions, localPendingOverride) : null)
+    : (runOptions?.effective_status ?? null)
+  const blockedByExecutionStatus = Boolean(
+    !replay && passage && effectiveOptionsStatus !== null && effectiveOptionsStatus !== "ready",
+  )
 
-  useEffect(() => () => request.current?.abort(), [])
+  useEffect(() => () => {
+    request.current?.abort()
+    optionsRequest.current?.abort()
+  }, [])
   useEffect(() => onDraftPresence(chatId, hasDraft), [chatId, hasDraft, onDraftPresence])
+
+  const loadRunOptions = useCallback(async () => {
+    if (!chatId) return
+    optionsRequest.current?.abort()
+    const controller = new AbortController()
+    optionsRequest.current = controller
+    setRunOptionsLoading(true)
+    setRunOptionsError(null)
+    try {
+      const response = await getWorkspaceRunOptions(notebookId, chatId, controller.signal)
+      if (!controller.signal.aborted) {
+        setRunOptions(response)
+        if (!configureOpenRef.current && !localOverrideRef.current) {
+          setPreferences(response.preferences)
+          setServerPending(response.pending_settings)
+        }
+      }
+    } catch (caught) {
+      if (controller.signal.aborted) return
+      if (caught instanceof ApiClientError && caught.status === 401) {
+        setConfigureOpen(false)
+        onExpired()
+      } else {
+        setRunOptionsError(caught instanceof Error ? caught.message : "Could not inspect execution options.")
+      }
+    } finally {
+      if (optionsRequest.current === controller) optionsRequest.current = null
+      if (!controller.signal.aborted) setRunOptionsLoading(false)
+    }
+  }, [chatId, getWorkspaceRunOptions, notebookId, onExpired])
+
+  const syncOfflinePendingOverride = useCallback(async () => {
+    const pendingOverride = localOverrideRef.current
+    const currentPrefs = preferencesRef.current
+    const currentPending = serverPendingRef.current
+    if (!chatId || !pendingOverride || !currentPrefs || !currentPending) return
+    if (typeof navigator !== "undefined" && !navigator.onLine) return
+    try {
+      const updatedPending = await saveWorkspacePendingRunSettings(notebookId, chatId, {
+        execution: pendingOverride,
+        expected_revision: currentPending.revision,
+      })
+      setServerPending(updatedPending)
+      setLocalPendingOverride(null)
+      writePendingRunSettingsRecovery(
+        { accountId, notebookId, chatId },
+        {
+          execution: updatedPending.execution ?? null,
+          basePreferencesRevision: currentPrefs.revision,
+          basePendingRevision: updatedPending.revision,
+          updatedAt: Date.now(),
+        },
+      )
+      void loadRunOptions()
+    } catch (caught) {
+      if (caught instanceof ApiClientError && caught.status === 401) {
+        onExpired()
+      }
+    }
+  }, [accountId, chatId, loadRunOptions, notebookId, onExpired, saveWorkspacePendingRunSettings])
+
+  useEffect(() => {
+    if (!chatId) return
+    const controller = new AbortController()
+    void getWorkspaceRunOptions(notebookId, chatId, controller.signal).then((response) => {
+      if (controller.signal.aborted) return
+      setRunOptions(response)
+      setRunOptionsError(null)
+      if (!configureOpenRef.current && !localOverrideRef.current) {
+        setPreferences(response.preferences)
+        setServerPending(response.pending_settings)
+      }
+    }).catch((caught: unknown) => {
+      if (controller.signal.aborted) return
+      if (caught instanceof ApiClientError && caught.status === 401) {
+        setConfigureOpen(false)
+        onExpired()
+      } else {
+        setRunOptionsError(caught instanceof Error ? caught.message : "Could not inspect execution options.")
+      }
+    })
+    if (localOverrideRef.current) {
+      void syncOfflinePendingOverride()
+    }
+    const onOnline = () => {
+      void syncOfflinePendingOverride().then(() => loadRunOptions())
+    }
+    window.addEventListener("online", onOnline)
+    return () => {
+      controller.abort()
+      window.removeEventListener("online", onOnline)
+    }
+  }, [chatId, getWorkspaceRunOptions, loadRunOptions, notebookId, onExpired, syncOfflinePendingOverride])
+
+  async function applyRunConfiguration({
+    execution,
+    rememberForChat,
+  }: {
+    execution: WorkspaceRunExecutionConfig
+    rememberForChat: boolean
+  }) {
+    if (!chatId || !preferences || !serverPending) return
+    setSavingConfig(true)
+    setSaveConfigError(null)
+    try {
+      if (rememberForChat) {
+        const updatedChat = await saveWorkspaceChatPreferences(notebookId, chatId, {
+          execution,
+          expected_revision: preferences.revision,
+        })
+        setPreferences(updatedChat.preferences)
+        setServerPending(updatedChat.pending_settings)
+        setLocalPendingOverride(null)
+        clearPendingRunSettingsRecovery({ accountId, notebookId, chatId })
+      } else {
+        writePendingRunSettingsRecovery(
+          { accountId, notebookId, chatId },
+          {
+            execution,
+            basePreferencesRevision: preferences.revision,
+            basePendingRevision: serverPending.revision,
+            updatedAt: Date.now(),
+          },
+        )
+        const updatedPending = await saveWorkspacePendingRunSettings(notebookId, chatId, {
+          execution,
+          expected_revision: serverPending.revision,
+        })
+        setServerPending(updatedPending)
+        setLocalPendingOverride(null)
+        writePendingRunSettingsRecovery(
+          { accountId, notebookId, chatId },
+          {
+            execution: updatedPending.execution ?? null,
+            basePreferencesRevision: preferences.revision,
+            basePendingRevision: updatedPending.revision,
+            updatedAt: Date.now(),
+          },
+        )
+      }
+      setConfigureOpen(false)
+      void loadRunOptions()
+    } catch (caught) {
+      if (caught instanceof ApiClientError && caught.status === 401) {
+        setConfigureOpen(false)
+        onExpired()
+        return
+      }
+      const isOfflineOrTransport =
+        !rememberForChat &&
+        ((caught instanceof ApiClientError && caught.status === 0) ||
+          (typeof navigator !== "undefined" && !navigator.onLine))
+      if (isOfflineOrTransport) {
+        setLocalPendingOverride(execution)
+        setConfigureOpen(false)
+        return
+      }
+      if (!rememberForChat) {
+        clearPendingRunSettingsRecovery({ accountId, notebookId, chatId })
+      }
+      setSaveConfigError({
+        code: caught instanceof ApiClientError ? caught.response?.error.code ?? null : null,
+        message: caught instanceof Error ? caught.message : "Could not save run settings.",
+      })
+    } finally {
+      setSavingConfig(false)
+    }
+  }
+
+  async function reloadLatestConfig() {
+    if (!chatId) return
+    setRunOptionsLoading(true)
+    try {
+      const latestChat = await getWorkspaceChat(notebookId, chatId)
+      setPreferences(latestChat.preferences)
+      setServerPending(latestChat.pending_settings)
+      setLocalPendingOverride(null)
+      if (latestChat.pending_settings.execution === null) {
+        clearPendingRunSettingsRecovery({ accountId, notebookId, chatId })
+      }
+      setSaveConfigError(null)
+      await loadRunOptions()
+    } catch (caught) {
+      setRunOptionsLoading(false)
+      if (caught instanceof ApiClientError && caught.status === 401) {
+        setConfigureOpen(false)
+        onExpired()
+      } else {
+        setSaveConfigError({
+          code: null,
+          message: caught instanceof Error ? caught.message : "Could not reload latest chat settings.",
+        })
+      }
+    }
+  }
 
   async function saveTurn(signal: AbortSignal) {
     const clickedText = draft.text
@@ -58,6 +369,8 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
     const intent: WorkspaceTurnIntent | null = replay ?? (passage && {
       submission_key: crypto.randomUUID(), question: submission.text, draft_revision: submission.revision,
       passage: { source_id: passage.source.source_id, version_id: passage.source.version_id, block_id: passage.block.block_id },
+      execution: activeExecution,
+      pending_settings_revision: localPendingOverride ? null : (serverPending?.revision ?? null),
     })
     if (!intent) {
       draft.finishSubmission(submission, false)
@@ -68,15 +381,23 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
       const saved = await submitWorkspaceTurn(notebookId, chatId, intent, signal)
       draft.finishSubmission(submission, true)
       writePendingTurn(accountId, notebookId, chatId, null)
+      clearPendingRunSettingsRecovery({ accountId, notebookId, chatId })
+      setLocalPendingOverride(null)
+      setServerPending(current => current ? { execution: null, revision: current.execution !== null ? current.revision + 1 : current.revision } : current)
       setReplay(null)
       history.accepted(saved)
       onConsumed(intent.passage.block_id)
+      void loadRunOptions()
     } catch (caught) {
       const uncertain = caught instanceof ApiClientError && (caught.status === 0 || caught.status >= 500
         || (caught.status >= 200 && caught.status < 300))
       const conflict = caught instanceof ApiClientError && caught.response?.error.code === "WORKSPACE_DRAFT_CONFLICT"
+      const settingsConflict = caught instanceof ApiClientError && caught.response?.error.code === "WORKSPACE_RUN_SETTINGS_CONFLICT"
       draft.finishSubmission(submission, false, conflict)
       if (!signal.aborted) {
+        if (settingsConflict) {
+          void reloadLatestConfig()
+        }
         if (!uncertain) writePendingTurn(accountId, notebookId, chatId, null)
         setReplay(uncertain ? intent : null)
         if (uncertain) {
@@ -117,7 +438,7 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
     }
   }
 
-  const canSend = !pending && (Boolean(replay) || (selected.length > 0 && hasDraft && !(passage && history.active)))
+  const canSend = !pending && (Boolean(replay) || (selected.length > 0 && hasDraft && !(passage && history.active) && !blockedByExecutionStatus))
   const durable = Boolean(chat && (passage || replay || !selected.length))
   const statusText = {
     saved: draft.text ? "Draft saved" : "",
@@ -164,6 +485,47 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
             {draft.reviewError ? <p role="alert" className="text-destructive">{draft.reviewError}</p> : null}
           </>}
         </div> : null}
+        {chat ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/25 px-3 py-2 text-xs">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-medium text-foreground wrap-anywhere">
+                  {executionLabel(activeExecution)}
+                </span>
+                {hasPendingOverride ? (
+                  <span className="inline-flex items-center rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    Next question only
+                  </span>
+                ) : null}
+                {effectiveOptionsStatus && effectiveOptionsStatus !== "ready" ? (
+                  <span className="inline-flex items-center rounded-full border border-destructive/40 bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive">
+                    {effectiveOptionsStatus === "incompatible" ? "Incompatible" : "Unavailable"}
+                  </span>
+                ) : null}
+              </div>
+              {effectiveOptionsStatus && effectiveOptionsStatus !== "ready" ? (
+                <p className="text-[11px] text-destructive wrap-anywhere">
+                  {runOptions?.effective_reason ?? "Selected execution configuration is unavailable."} Open Configure Run to choose a ready option or verify local Ollama setup.
+                </p>
+              ) : runOptions?.effective_reason ? (
+                <p className="text-[11px] text-muted-foreground wrap-anywhere">{runOptions.effective_reason}</p>
+              ) : null}
+            </div>
+            <Button
+              ref={configureButtonRef}
+              type="button"
+              variant="outline"
+              className="min-h-11 shrink-0"
+              onClick={() => {
+                setSaveConfigError(null)
+                setConfigureOpen(true)
+                void loadRunOptions()
+              }}
+            >
+              Configure Run
+            </Button>
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <Button type="submit" className="min-h-11" disabled={!canSend}>{replay ? "Check submission" : durable ? "Send" : "Ask with Ollama"}</Button>
           {pending ? <p role="status" className="text-sm text-muted-foreground">{durable ? "Saving question…" : "Reading the selected passages…"}</p> : null}
@@ -172,13 +534,71 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
         </div>
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       </form>
-      {chat ? <WorkspaceSavedTurns history={history} onOpen={onOpen} onEvidenceUnavailable={onEvidenceUnavailable} onRestore={question => {
+      {chat ? (
+        <WorkspaceConfigureRunModal
+          open={configureOpen}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setSaveConfigError(null)
+            setConfigureOpen(nextOpen)
+          }}
+          triggerRef={configureButtonRef}
+          options={runOptions}
+          loading={runOptionsLoading}
+          loadError={runOptionsError}
+          activeExecution={activeExecution}
+          hasPendingOverride={hasPendingOverride}
+          onRetryLoad={() => { void loadRunOptions() }}
+          onApply={applyRunConfiguration}
+          saving={savingConfig}
+          saveError={saveConfigError}
+          onReloadLatest={() => { void reloadLatestConfig() }}
+        />
+      ) : null}
+      {chat ? <WorkspaceSavedTurns history={history} onOpen={onOpen} onEvidenceUnavailable={onEvidenceUnavailable} onRestore={(question, restoredSettings) => {
         if (draft.text || draft.status === "conflict" || pending) {
           setError("Your current draft is still in the editor. Review it before restoring a previous question.")
           return
         }
+        const restoredExecution = executionFromSavedSettings(restoredSettings)
+        if (hasPendingOverride && restoredExecution && !executionsEqual(restoredExecution, activeExecution)) {
+          setError("Your active next-question run settings differ from that run. Apply or reset them before restoring.")
+          return
+        }
         setError("")
         draft.edit(question)
+        if (restoredExecution && preferences && serverPending) {
+          const matchesRemembered = executionsEqual(restoredExecution, preferences.execution)
+          if (!matchesRemembered) {
+            setLocalPendingOverride(restoredExecution)
+            writePendingRunSettingsRecovery(
+              { accountId, notebookId, chatId },
+              {
+                execution: restoredExecution,
+                basePreferencesRevision: preferences.revision,
+                basePendingRevision: serverPending.revision,
+                updatedAt: Date.now(),
+              },
+            )
+            void saveWorkspacePendingRunSettings(notebookId, chatId, {
+              execution: restoredExecution,
+              expected_revision: serverPending.revision,
+            }).then((updatedPending) => {
+              setServerPending(updatedPending)
+              setLocalPendingOverride(null)
+              writePendingRunSettingsRecovery(
+                { accountId, notebookId, chatId },
+                {
+                  execution: updatedPending.execution ?? null,
+                  basePreferencesRevision: preferences.revision,
+                  basePendingRevision: updatedPending.revision,
+                  updatedAt: Date.now(),
+                },
+              )
+            }).catch(() => {
+              // Local recovery already stores the restored next-question execution.
+            })
+          }
+        }
         document.getElementById(field)?.focus()
       }} /> : null}
       {result ? (

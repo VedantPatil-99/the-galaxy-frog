@@ -20,6 +20,20 @@ export type WorkspaceAnswer = Schema["WorkspaceAnswerResponse"]
 export type WorkspaceChat = Schema["WorkspaceChat"]
 export type WorkspaceChatSummary = Schema["WorkspaceChatSummary"]
 export type WorkspacePromptDraft = Schema["WorkspacePromptDraft"]
+export type WorkspaceRunTarget = Schema["WorkspaceRunTarget"]
+export type WorkspaceRunExecutionConfig = Schema["WorkspaceRunExecutionConfig"]
+export type WorkspaceExecutionMode = WorkspaceRunExecutionConfig["mode"]
+export type WorkspaceAutomaticPolicy = WorkspaceRunExecutionConfig["automatic_policy"]
+export type WorkspaceRunProvider = WorkspaceRunTarget["provider"]
+export type WorkspaceChatPreferences = Schema["WorkspaceChatPreferences"]
+export type WorkspacePendingRunSettings = Schema["WorkspacePendingRunSettings"]
+export type WorkspaceChatPreferencesUpdate = Schema["WorkspaceChatPreferencesUpdate"]
+export type WorkspacePendingRunSettingsUpdate = Schema["WorkspacePendingRunSettingsUpdate"]
+export type WorkspaceRunCapabilities = Schema["WorkspaceRunCapabilities"]
+export type WorkspaceAutomaticPolicyOption = Schema["WorkspaceAutomaticPolicyOption"]
+export type WorkspaceRunCandidateOption = Schema["WorkspaceRunCandidateOption"]
+export type WorkspaceRunOptionsResponse = Schema["WorkspaceRunOptionsResponse"]
+export type WorkspaceOptionAvailability = WorkspaceRunOptionsResponse["effective_status"]
 export type WorkspaceTurn = Schema["WorkspaceTurnView"]
 export type WorkspaceTurnIntent = Schema["WorkspaceTurnSubmit"]
 export type WorkspaceSemanticStatus = Schema["WorkspaceSemanticStatus"]
@@ -84,8 +98,88 @@ export function createWorkspaceApi(request: WorkspaceRequest, requestImage: Work
       && Number.isSafeInteger(value.revision) && value.revision >= 0
   }
 
+  function runTarget(value: unknown): value is WorkspaceRunTarget {
+    return object(value) && (value.provider === "ollama" || value.provider === "gemini")
+      && typeof value.model === "string" && value.model.length > 0
+      && (value.required_revision === null || value.required_revision === undefined || typeof value.required_revision === "string")
+  }
+
+  function executionConfig(value: unknown): value is WorkspaceRunExecutionConfig {
+    if (!object(value)) return false
+    if (value.mode !== "automatic" && value.mode !== "manual") return false
+    if (value.automatic_policy !== "local_only" && value.automatic_policy !== "local_with_cloud_fallback") return false
+    if (value.mode === "automatic") return value.manual_target === null || value.manual_target === undefined
+    return runTarget(value.manual_target)
+  }
+
+  function chatPreferences(value: unknown): value is WorkspaceChatPreferences {
+    return object(value) && executionConfig(value.execution)
+      && typeof value.revision === "number" && Number.isSafeInteger(value.revision) && value.revision >= 0
+      && typeof value.updated_at === "string"
+  }
+
+  function pendingRunSettings(value: unknown): value is WorkspacePendingRunSettings {
+    return object(value) && (value.execution === null || executionConfig(value.execution))
+      && typeof value.revision === "number" && Number.isSafeInteger(value.revision) && value.revision >= 0
+  }
+
+  function optionAvailability(value: unknown): value is WorkspaceOptionAvailability {
+    return value === "ready" || value === "unavailable" || value === "incompatible" || value === "policy_excluded"
+  }
+
+  function automaticPolicyOption(value: unknown): value is WorkspaceAutomaticPolicyOption {
+    return object(value)
+      && (value.policy === "local_only" || value.policy === "local_with_cloud_fallback")
+      && typeof value.label === "string"
+      && typeof value.description === "string"
+      && optionAvailability(value.status)
+      && (value.reason_code === null || value.reason_code === undefined || typeof value.reason_code === "string")
+      && (value.reason === null || value.reason === undefined || typeof value.reason === "string")
+      && Array.isArray(value.candidate_order)
+      && value.candidate_order.every(provider => provider === "ollama" || provider === "gemini")
+  }
+
+  function runCandidateOption(value: unknown): value is WorkspaceRunCandidateOption {
+    return object(value)
+      && (value.provider === "ollama" || value.provider === "gemini")
+      && typeof value.label === "string"
+      && typeof value.model === "string"
+      && (value.required_revision === null || value.required_revision === undefined || typeof value.required_revision === "string")
+      && (value.installed_revision === null || value.installed_revision === undefined || typeof value.installed_revision === "string")
+      && optionAvailability(value.status)
+      && (value.reason_code === null || value.reason_code === undefined || typeof value.reason_code === "string")
+      && (value.reason === null || value.reason === undefined || typeof value.reason === "string")
+      && typeof value.available_under_automatic === "boolean"
+      && typeof value.available_under_manual === "boolean"
+  }
+
+  function runOptionsResponse(value: unknown): value is WorkspaceRunOptionsResponse {
+    return object(value)
+      && typeof value.chat_id === "string"
+      && executionConfig(value.effective_execution)
+      && typeof value.has_pending_override === "boolean"
+      && optionAvailability(value.effective_status)
+      && (value.effective_target === null || runTarget(value.effective_target))
+      && chatPreferences(value.preferences)
+      && pendingRunSettings(value.pending_settings)
+      && object(value.capabilities)
+      && typeof value.capabilities.supports_response_options === "boolean"
+      && typeof value.capabilities.supports_manual_cloud === "boolean"
+      && typeof value.capabilities.supports_cloud_fallback === "boolean"
+      && typeof value.capabilities.unsupported_notice === "string"
+      && Array.isArray(value.automatic_policies)
+      && value.automatic_policies.every(automaticPolicyOption)
+      && Array.isArray(value.candidates)
+      && value.candidates.every(runCandidateOption)
+      && typeof value.evidence_summary === "string"
+  }
+
   function chatDetails(value: unknown): value is WorkspaceChat {
-    return object(value) && promptDraft(value.draft) && chatSummary(value)
+    return object(value)
+      && promptDraft(value.draft)
+      && chatPreferences(value.preferences)
+      && pendingRunSettings(value.pending_settings)
+      && chatSummary(value)
   }
 
   function chatPath(notebookId: string, chatId?: string) {
@@ -116,6 +210,32 @@ export function createWorkspaceApi(request: WorkspaceRequest, requestImage: Work
     return request(`${chatPath(notebookId, chatId)}/draft`, (value): value is WorkspacePromptDraft =>
       promptDraft(value) && value.text === draft.text && value.revision >= draft.revision, {
       method: "PUT", body: JSON.stringify(draft), keepalive: true,
+    })
+  }
+
+  function getWorkspaceRunOptions(notebookId: string, chatId: string, signal?: AbortSignal) {
+    return request(`${chatPath(notebookId, chatId)}/run-options`, runOptionsResponse, { signal })
+  }
+
+  function saveWorkspacePendingRunSettings(
+    notebookId: string,
+    chatId: string,
+    input: WorkspacePendingRunSettingsUpdate,
+    signal?: AbortSignal,
+  ) {
+    return request(`${chatPath(notebookId, chatId)}/pending-settings`, pendingRunSettings, {
+      method: "PUT", body: JSON.stringify(input), keepalive: true, signal,
+    })
+  }
+
+  function saveWorkspaceChatPreferences(
+    notebookId: string,
+    chatId: string,
+    input: WorkspaceChatPreferencesUpdate,
+    signal?: AbortSignal,
+  ) {
+    return request(`${chatPath(notebookId, chatId)}/preferences`, chatDetails, {
+      method: "PUT", body: JSON.stringify(input), signal,
     })
   }
 
@@ -396,6 +516,9 @@ export function createWorkspaceApi(request: WorkspaceRequest, requestImage: Work
     createWorkspaceChat,
     renameWorkspaceChat,
     saveWorkspaceDraft,
+    getWorkspaceRunOptions,
+    saveWorkspacePendingRunSettings,
+    saveWorkspaceChatPreferences,
     submitWorkspaceTurn,
     listWorkspaceTurns,
     getWorkspaceRun,

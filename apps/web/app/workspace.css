@@ -1,4 +1,5 @@
-.workspace {
+.workspace,
+.workspace-portal {
   --background: #f4f7f8;
   --card: #fff;
   --card-foreground: #172e38;
@@ -11,17 +12,17 @@
   --accent-foreground: #144e48;
   --primary: #186d65;
   --primary-foreground: #fff;
+  --destructive: #b91c1c;
   --popover: var(--card);
   --popover-foreground: var(--foreground);
   --border: #ccd7db;
   --input: #bac9ce;
   --ring: #186d65;
   --radius: 0.5rem;
-  background: var(--background);
-  color: var(--foreground);
 }
 
-.dark .workspace {
+.dark .workspace,
+.dark .workspace-portal {
   --background: #12252b;
   --card: #19323a;
   --card-foreground: #ebf3f4;
@@ -34,9 +35,15 @@
   --accent-foreground: #c4eee4;
   --primary: #8fd1c1;
   --primary-foreground: #12252b;
+  --destructive: #fca5a5;
   --border: #3b565f;
   --input: #58747c;
   --ring: #8fd1c1;
+}
+
+.workspace {
+  background: var(--background);
+  color: var(--foreground);
 }
 
 .workspace-header,
