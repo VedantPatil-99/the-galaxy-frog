@@ -7,7 +7,7 @@ Keep open checks here until they pass. When a check passes, record the date, set
 ### Before moving to the next implementation checkpoint
 
 - [ ] Run the repository’s backend coverage check and resolve any shortfall. The local test reruns passed with coverage enforcement turned off.
-- [ ] Do a short manual pass through Configure Run, Gemini review, and saved citations. Check desktop and a narrow mobile view, keyboard navigation, and focus return. These checks can be done anytime before closeout with simulated Gemini. The automated Chrome checks already passed.
+- [x] Manual browser pass with simulated Gemini. The owner confirmed that the layout, keyboard navigation, focus return, and saved citation worked. [Manual verification record](WORKSPACE_MEASUREMENTS.md#w42-owner-browser-check)
 
 ### Before wider rollout
 

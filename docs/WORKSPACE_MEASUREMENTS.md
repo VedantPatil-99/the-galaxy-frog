@@ -533,3 +533,8 @@ latency. The 100-source/20,000-passage performance workload, 100-request content
 spoken screen-reader output, coverage enforcement, hosted CI, production database
 roles, and live Ollama/Gemini timing and billing acceptance were outside these results.
 Durable video replay remains gated. [Migration and rollout](adr/0017-workspace-chats-and-drafts.md#rollout)
+
+### W4.2 owner browser check
+
+2026-12-29. The owner checked the local Chrome fixture with simulated Gemini and confirmed
+that the layout, keyboard navigation, focus return, and saved citation worked as expected.
