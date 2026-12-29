@@ -1,63 +1,69 @@
-# What Galaxy Frog still needs
+# Galaxy Frog feature list
 
-Galaxy Frog’s main job is to help someone bring in a video or document, ask a question, and see the part of the source that supports the answer. This list records the remaining roadmap and new feature ideas. The new ideas have no delivery order yet.
+Galaxy Frog helps people find a useful part of a video or document, ask about it, and see the evidence for the answer.
 
-## Finish the basic experience
+**Built** means the feature exists in the project. **Partly built** means some of it works today. **Not built** means it’s an idea or part of the plan. Some features live in the older video screen, while others live in the newer private notebook. [Open verification checks](WORKSPACE_VERIFICATION_TRACKER.md)
 
-| Feature | What it should do |
-| --- | --- |
-| **A clearer workflow** | Make **Add a source → Ask a question → See the answer → Open the evidence** easy to follow. Give people one clear Send action, show what is happening, and make failures easy to recover from. Keep model settings in an advanced area people can open when they need it. |
-| **Saved answers about videos** | Bring the older video question features into the private notebook’s saved chats. Reopening a video answer should take people back to the exact moment or frame it used. The older video screen can answer questions today. This saved notebook path is still gated. |
-| **Easier source management** | Add several sources at once, show which ones are ready or only partly searchable, and make retry easy. Explain the difference between removing a source from a notebook and permanently deleting it. Show which saved answers would be affected before deletion. |
-| **Better reading on phones and desktops** | Make it easy to switch between sources, chats, and previews without losing your place. Improve spacing, visual hierarchy, touch controls, keyboard access, and spoken screen-reader support. |
+## Notebooks, sources, and search
 
-The latest answer flow has passed local tests with simulated providers. Open checks for coverage, accessibility, performance, hosted rollout, and real providers live in the [verification tracker](WORKSPACE_VERIFICATION_TRACKER.md).
+- **Private notebooks — Built.** Invited users sign in by email and create notebooks for separate topics. Each account can open its own notebooks and chats.
+- **Paste text or upload a document — Built.** Add pasted text, Markdown, PDF, Word, or text files. Open the original passage or PDF page in the source preview.
+- **Read a scanned page — Built.** A configured service can read the text from one selected PDF page after the user approves sending that page.
+- **Search your notebook — Built.** Find matching words or search for an idea in sources the app has made searchable. Results open the original passage, page, or point in a video. Searching by meaning requires a configured search model.
+- **Manage lots of sources — Partly built.** Individual imports and previews work. Bulk imports, clearer progress and retry controls, and a preview of which answers would be affected by permanent deletion are still planned.
+- **Research the web — Not built.** Ask using your sources, the web, or both. Open the web pages an answer cites and save useful ones to the notebook.
 
-## Features already in the plan
+## Questions, answers, and chats
 
-| Feature | What it should do |
-| --- | --- |
-| **Organize chats** | Group, find, pin, move, archive, or delete chats. Edit an earlier question to try a different direction while keeping the original. Ask for another answer and keep both versions. |
-| **Follow-up questions** | Keep enough of the earlier discussion to understand a question like “Can you explain that part?” Keep the sources visible so the user can check what supports each answer. |
-| **Notebook memory** | Remember useful details for a specific notebook. Let people see what was remembered and why, edit or delete it, or turn memory off. |
-| **Answer options** | Let people choose things like answer language, length, or research mode where supported. Keep the ordinary question box simple. |
-| **Frog Lab** | Save an answer as an editable note or report. Make study materials and mind maps from notebook sources. Keep earlier versions and export work as Markdown, JSON, Word, or print-ready PDF. The older video screen already has basic study tools and exports. |
-| **Gallery** | Browse video stills, PDF pages and figures, and pinned visuals. Filter, preview, and open each item at its source. The older video screen can already show some frames in search results. |
-| **Web research** | Let people search their own sources, the web, or both. Show links for web claims and let people save a useful page to a notebook. The current plan names Tavily for search. |
-| **Sign-in and sharing** | Expand sign-in and onboarding for a hosted beta. Share selected items with named viewers or by a link the owner can turn off. Show what will be shared before publishing it. |
-| **Public release** | Verify that the hosted app works while the developer’s computer is off. Check sign-in email delivery, cost and usage limits, recovery, accessibility, and abuse prevention. Track how well answers match their sources as the product grows. |
+- **Ask about selected passages — Built.** Pick passages from search results and ask a quick question. Follow the answer’s citations back to those passages.
+- **Named chats and saved drafts — Built.** Create or rename a chat, recover an unsent question, and reopen saved answers.
+- **Choose what the answer can read — Built.** Pick all eligible sources, specific sources, or exact passages. Exact passages apply to one question. Reusable choices can be remembered for a chat.
+- **Stop and recover a saved request — Built.** See whether a request is waiting, running, or done. Stop it or check the same request after reconnecting. A failed question can be restored without replacing a newer draft.
+- **Check an answer’s sources — Built.** Open the original passage or page from a citation. When access to the evidence is withdrawn, the app hides the affected saved answer.
+- **Save answers about video in notebook chats — Partly built.** The older screen answers video questions. Private notebooks can search and preview already assigned videos. The newer saved-answer flow uses pasted text and document evidence. Saving and reopening answers with exact video evidence is still gated.
+- **A simpler Send flow — Partly built.** Sending, progress, and citation previews work. The design still needs a clearer path from adding a source to asking a question to opening the evidence. Advanced model settings should be easy to find when needed and easy to leave alone.
+- **Organize and revise chats — Partly built.** Named chats work. Groups, search, pinning, moving, archiving, deletion, and keeping alternate versions of a conversation are still planned.
+- **Follow-up questions — Not built.** Understand a question like “Explain that part” using the earlier conversation.
+- **Notebook memory — Not built.** Remember useful details in a notebook. Show what the app remembered and why, with controls to edit, delete, or turn it off.
+- **Answer preferences — Partly built.** Source and model choices work. Simple controls for answer length, language, or web research are still planned.
 
-[Workspace redesign plan](WORKSPACE_REDESIGN_PLAN.md) · [Checkpoint list](../PLANS.md#active-program--workspace-redesign)
+## Videos, frames, and favorite moments
 
-## New ideas to add to the backlog
+- **Import a YouTube video by link — Built in the older video screen.** Paste a supported link. The app reads available captions or, when configured, turns speech into text if usable captions are missing. You can see import progress and retry.
+- **Watch and read together — Built in the older video screen.** Play the video next to its transcript. Click a timestamp to jump there.
+- **Find or explain a video moment — Built in the older video screen.** Search for what was said or shown where visual evidence is available. Ask a video question or pause and choose **Explain this moment**.
+- **Show clear frames in answers — Partly built.** The older screen can show matching frames and hide near-duplicates. The next version should show a few clear, distinct, full frames next to an answer when useful, or show them when requested. Each frame should link to its timestamp.
+- **Download images individually or as a ZIP — Not built.** Select a frame or several and download them. Start with uploaded or otherwise export-authorized media. YouTube-derived downloads need a separate policy and rights check. [YouTube developer policies](https://developers.google.com/youtube/terms/developer-policies-guide)
+- **Photo gallery — Not built.** Browse, filter, and preview video frames, PDF visuals, and pinned images. Open each one at its source.
+- **Love a Moment — Not built.** Tap a heart to save a favorite line, voice, scene, or idea. Keep multiple timestamps or short ranges per video. Reopen a saved moment with the time, your note, and a frame or quote when available.
+- **Share a moment as a post — Not built.** Edit the text and picture, preview the post, then copy or share it. Direct LinkedIn posting would require the user to connect their account and give permission. [LinkedIn sharing documentation](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin)
+- **Upload a local video file — Not built for users.** Add a recording or video file you have permission to use. Search it, ask questions, and save moments.
 
-### Show, save, and download useful frames
+## YouTube browsing inside Galaxy Frog
 
-- **Frames in answers.** When the question is about something visible, show a few clear, distinct, full frames that help answer it. Let people also ask explicitly to see frames. Each frame should show its time and jump to the video. Keep the original full image available even if the preview uses a thumbnail.
-- **Select and download.** Open a full image, select one or more, and download them individually or in one ZIP. Start with uploaded or otherwise export-authorized media. Treat YouTube-derived frame downloads as a separate policy and rights decision. [YouTube developer policy guide](https://developers.google.com/youtube/terms/developer-policies-guide)
-- **Gallery as the home for images.** Browse useful frames, saved moments, PDF visuals, and pins in one place. Save, filter, preview, and download eligible images from there.
+- **YouTube video grid or list — Not built, possible.** Display real YouTube thumbnails, titles, and channels in a Galaxy Frog browse screen. Before you type anything, it could show a popular-video list where YouTube provides one, or videos from a chosen playlist or channel. Each card can let you add the video to a notebook. [YouTube videos API](https://developers.google.com/youtube/data/reference/rest/v3/videos/list) · [YouTube developer policies](https://developers.google.com/youtube/terms/developer-policies)
+- **Search YouTube videos and playlists — Not built, possible.** Type a topic or title and show matching public videos or playlists in the same grid or list. Open a playlist to browse its videos. Public search can work without connecting the user’s YouTube account. [YouTube search examples](https://developers.google.com/youtube/data/guides/implementation/search) · [Playlist items API](https://developers.google.com/youtube/data/reference/rest/v3/playlistItems/list)
+- **Search inside a playlist or notebook — Partly built.** Searching transcripts in processed videos exists today. The browse screen could also filter titles in an open playlist or the user’s library. Searching what people actually said or showed inside a video requires processing it first.
+- **Connect a YouTube account — Not built, possible for supported lists.** With permission, Galaxy Frog could show the user’s playlists and subscriptions. YouTube’s official API doesn’t supply the personalized Home recommendations a person sees on youtube.com. [YouTube playlists](https://developers.google.com/youtube/data/reference/rest/v3/playlists/list) · [YouTube subscriptions](https://developers.google.com/youtube/data/reference/rest/v3/subscriptions/list) · [YouTube Home feed API status](https://developers.google.com/youtube/data/reference/rest/v3/activities/list#parameters)
+- **Watch history inside Galaxy Frog — Not built.** Save what people watch in Galaxy Frog and let them clear that history. YouTube’s official API doesn’t return their existing Watch History or Watch Later list. [YouTube playlist limits](https://developers.google.com/youtube/data/reference/rest/v3/playlistItems/list)
 
-### Love a Moment
+## Study tools, display, and pets
 
-- Put a **Love this moment** button beside the player. Save a timestamp or short range when a line, voice, scene, or idea stands out. A video can have many saved moments.
-- Add a **Loved moments** list. Each item can show its time, a short quote when a transcript is available, an optional image, and your note. Jump back, edit the name or range, or remove the bookmark.
-- Later, turn a moment into an editable post draft. Preview the words, image, and source link before copying or sharing. Adding direct LinkedIn posting would require connecting the account and granting posting permission. [LinkedIn sharing documentation](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin)
+- **Video study tools — Built in the older video screen.** Make chapters, summaries, notes, flashcards, and quizzes. Reopen saved versions, jump to the cited part of the video, and export Markdown or JSON.
+- **Frog Lab — Partly built.** Video study tools exist. The private notebook still needs editable notes and reports, study tools that use mixed sources, mind maps, saved revisions, and Word and print-ready PDF exports.
+- **Workspace layouts and themes — Built.** Switch between Notebook and Focus views and light and dark themes. The Workflow page explains how the app works. Making the app easier to read and navigate on desktop and mobile is still design work.
+- **Optional pets — Not built.** A pet is the planned companion. Pick one, interact with it lightly, or hide it. Keep its motion gentle and let people reduce or turn off animations.
 
-### Use your own computer or your own AI key
+## AI settings, sharing, safety, and release
 
-- **Download Galaxy Frog.** An installable desktop app can run supported AI models on the person’s computer. A hosted website could also work with an installed local helper if the user allows the connection and the browser supports it. The hosted server’s local Ollama setup runs on the server’s machine. [Chrome local access guide](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access) · [Ollama local FAQ](https://docs.ollama.com/faq)
-- **Use your own API key.** Give users a simple account setting for supported services. Each service needs support for its models, costs, and data rules. Show which service will get the request and whose account pays. Protect keys from other users and logs, and let the owner remove or replace them. [OWASP secrets management guide](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html)
+- **Local AI and Provider Settings — Built.** A configured Ollama model can handle supported requests. Provider Settings shows available services and choices for different tasks. Configure Run controls the upcoming notebook question.
+- **Review Gemini before sending — Partly built.** See the exact question and excerpts, the model, estimated cost, and limits. Approve Gemini directly or as a backup if Ollama is unavailable before it sends anything. This worked in local tests with simulated Gemini. Live notebook Gemini is off by default. [Verification tracker](WORKSPACE_VERIFICATION_TRACKER.md)
+- **Downloadable app for local AI — Not built.** An installed app could run supported AI models on the user’s computer. A hosted web app could also work with a local helper the user installs and permits the browser to contact. [Chrome local access guide](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access) · [Ollama local FAQ](https://docs.ollama.com/faq)
+- **Use your own AI key — Not built.** Add a key for a supported service, see which account pays and what data gets sent, and remove or replace the key when needed. Keep keys private. [OWASP secrets management guide](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html)
+- **Share notebook work — Not built.** Preview and publish selected items to named viewers or through a link you can turn off. Expand sign-in and onboarding for a hosted beta.
+- **Safety and abuse protection — Partly built.** Private ownership, approval before certain cloud requests, and some usage limits already exist. Public release still needs clear rules for explicit or harmful requests, safer handling of uploads, abuse reporting, and defensive security checks.
+- **Accessibility and speed — Partly built.** The owner checked layout, keyboard navigation, focus return, and saved citations. Screen-reader checks and large-notebook speed tests stay open. Measure how quickly the screen loads, reacts to clicks, and stays steady while content appears. [Core Web Vitals](https://web.dev/articles/vitals)
+- **Handle more users and launch publicly — Not finished.** Test many users at once, reliable sign-in emails, recovery, billing limits, and answer quality. Verify the hosted app can keep working while the developer’s computer is off.
+- **Help people find the public site — Not finished.** Improve search listings and sharing previews for public pages. Private notebooks and chats stay behind sign-in.
 
-### Bring in and find more videos
-
-- **Upload a video file.** Let people add a downloaded video, recording, or lecture file they have permission to use. Process its speech, make searchable moments, and show progress. This is a new user-facing import path.
-- **Browse YouTube inside Galaxy Frog.** Let people search public videos and, after connecting their account, browse supported lists such as their playlists and subscriptions. Search titles inside Galaxy Frog’s library and search within videos Galaxy Frog has processed and is allowed to use. [YouTube search](https://developers.google.com/youtube/data/reference/rest/v3/search/list) · [Playlists](https://developers.google.com/youtube/data/reference/rest/v3/playlists/list) · [Subscriptions](https://developers.google.com/youtube/data/reference/rest/v3/subscriptions/list)
-- **Watch history.** Save what people watch inside Galaxy Frog, with controls to clear it. YouTube’s official API leaves Watch History and Watch Later empty. A one-time file import could be explored separately if the user has a suitable export. It would be separate from live sync. [YouTube playlist API](https://developers.google.com/youtube/data/reference/rest/v3/playlistItems/list) · [Google data exports](https://support.google.com/accounts/answer/3024190)
-
-### Make the app safer, faster, and more enjoyable
-
-- **Optional pets.** Let people pick a frog or another companion, interact with it lightly, or hide it. Keep motion gentle and respect reduced-motion settings. The existing plan already includes companions. The pet interactions are an extension of that idea.
-- **Safety and privacy.** Define which explicit or harmful requests the app should refuse. Keep files, chats, keys, previews, and downloads private. Safely handle untrusted uploads and instructions hidden in sources. Require permission before sending private evidence to an outside service or publishing it. Add rate limits, abuse reporting, and defensive security checks.
-- **Speed and stability.** Measure how quickly the main screen appears, how fast clicks respond, and whether the page jumps as it loads. Also measure waits for search, answers, and video processing. Test on mobile and slow connections. [Core Web Vitals](https://web.dev/articles/vitals)
-- **Handle more users and larger notebooks.** Test simultaneous uploads and questions, keep long tasks in the background, set clear limits, and check that interrupted work recovers without running twice.
-- **Help people find the public site.** Give public pages clear titles, descriptions, useful content, and sharing previews. Keep private notebooks and chats behind sign-in.
+[Workspace redesign plan](WORKSPACE_REDESIGN_PLAN.md) · [Delivery checkpoints](../PLANS.md#active-program--workspace-redesign)
