@@ -892,7 +892,7 @@ See [the workspace plan](docs/WORKSPACE_REDESIGN_PLAN.md),
 - [ ] W8 — Sharing, revocation, usage limits, and hosted beta.
 - [ ] W9 — Public release checks for capacity, abuse, email delivery, accessibility, and recovery.
 
-W3 and W4.1, including draft recovery and chat navigation, passed locally. The remaining [W4.2 implementation](https://github.com/VedantPatil-99/the-galaxy-frog/issues/27) passed controlled API, PostgreSQL and browser checks for scoped evidence and reviewed Gemini. Screen-reader output, performance budgets, coverage enforcement, hosted acceptance and live providers remain verification gates. See the [W4.2 local verification record](docs/WORKSPACE_MEASUREMENTS.md#w42-scoped-evidence-and-reviewed-gemini).
+W3 and W4.1, including draft recovery and chat navigation, passed locally. The remaining [W4.2 implementation](https://github.com/VedantPatil-99/the-galaxy-frog/issues/27) passed controlled API, PostgreSQL and browser checks for scoped evidence and reviewed Gemini. See the [W4.2 local verification record](docs/WORKSPACE_MEASUREMENTS.md#w42-scoped-evidence-and-reviewed-gemini) and the [open verification checklist](docs/WORKSPACE_VERIFICATION_TRACKER.md).
 Record measurements as each packet is implemented and tested in
 [Workspace measurements](docs/WORKSPACE_MEASUREMENTS.md).
 The user confirmed W2 live browser acceptance on 2026-11-22. The separate Supabase project
