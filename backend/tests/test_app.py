@@ -124,6 +124,7 @@ async def test_docs_and_openapi_are_available() -> None:
         "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/pending-settings",
         "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/preferences",
         "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/run-options",
+        "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/gemini-review",
         "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/turns",
         "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/runs/{run_id}",
         "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/runs/{run_id}/stop",

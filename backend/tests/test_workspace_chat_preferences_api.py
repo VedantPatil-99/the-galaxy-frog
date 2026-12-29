@@ -100,11 +100,15 @@ async def test_run_options_probes_local_ollama_handles_timeouts_and_rejects_non_
 ) -> None:
     chat = _make_chat()
     chat_repo = SimpleNamespace(
+        notebook_id=NOTEBOOK_ID,
         session=SimpleNamespace(commit=AsyncMock()),
         get=AsyncMock(return_value=chat),
     )
     monkeypatch.setattr(
         workspace_chats_route, "WorkspaceChatRepository", Mock(return_value=chat_repo)
+    )
+    monkeypatch.setattr(
+        workspace_chats_route, "load_notebook_source_candidates", AsyncMock(return_value=())
     )
     probe = AsyncMock(return_value={"qwen3:8b": "sha256:local-1", "bge-m3": "sha256:embed"})
     monkeypatch.setattr(workspace_chats_route, "inspect_ollama_models", probe)

@@ -19,6 +19,9 @@ import type {
   WorkspaceRunTarget,
 } from "@/lib/api/workspace";
 
+type SourceScope = NonNullable<WorkspaceRunExecutionConfig["source_scope"]>;
+type Passage = NonNullable<SourceScope["passages"]>[number];
+
 export type WorkspaceConfigureRunDraft = {
   mode: WorkspaceExecutionMode;
   automatic_policy: WorkspaceAutomaticPolicy;
@@ -29,6 +32,7 @@ export type WorkspaceConfigureRunModalProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   triggerRef?: React.RefObject<HTMLElement | null>;
+  selectedPassages?: Passage[];
   options: WorkspaceRunOptionsResponse | null;
   loading: boolean;
   loadError: string | null;
@@ -161,6 +165,9 @@ export function evaluateDraftStatus(
 }
 
 export function WorkspaceConfigureRunForm({
+  scope,
+  selectedPassages,
+  onScopeChange,
   options,
   loading,
   loadError,
@@ -179,6 +186,9 @@ export function WorkspaceConfigureRunForm({
   onRetryLoad,
   onReloadLatest,
 }: {
+  scope?: SourceScope;
+  selectedPassages?: Passage[];
+  onScopeChange?: (scope: SourceScope) => void;
   options: WorkspaceRunOptionsResponse | null;
   loading: boolean;
   loadError: string | null;
@@ -202,6 +212,14 @@ export function WorkspaceConfigureRunForm({
   const policyPrefix = React.useId();
   const candidatePrefix = React.useId();
   const rememberId = React.useId();
+  const [sourceFilter, setSourceFilter] = React.useState("");
+  const sources = scope?.sources ?? [];
+  const passages = scope?.passages ?? [];
+  const scopeInvalid = (scope?.mode === "specific_sources" && (
+    !sources.length || sources.some(source => !options?.source_candidates?.some(candidate =>
+      candidate.eligible && candidate.kind === source.kind && candidate.source_id === source.source_id
+      && (!source.expected_version_id || candidate.version_id === source.expected_version_id)))
+  )) || (scope?.mode === "selected_passages" && !passages.length);
 
   const selectedPolicy = React.useMemo(
     () =>
@@ -628,14 +646,57 @@ export function WorkspaceConfigureRunForm({
             />
           </summary>
           <div className="space-y-1.5 border-t border-border px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-            <p>
-              {options?.evidence_summary ??
-                "Answers stay grounded in the pinned passage attached to the question in this composer."}
-            </p>
-            <p>
-              Source-scope controls arrive in the next workspace step; pinned passage evidence
-              remains untouched here.
-            </p>
+            {onScopeChange && scope ? <>
+              <label className="block text-foreground">
+                Source scope
+                <select className="mt-1 min-h-11 w-full rounded-md border bg-background px-2" value={scope.mode}
+                  onChange={event => {
+                    const mode = event.target.value as SourceScope["mode"];
+                    onScopeChange(mode === "selected_passages"
+                      ? { mode, sources: [], passages: selectedPassages?.length ? selectedPassages : passages }
+                      : mode === "specific_sources" ? { mode, sources, passages: [] } : { mode, sources: [], passages: [] });
+                  }}>
+                  <option value="all_eligible">All eligible sources</option>
+                  <option value="specific_sources">Selected sources</option>
+                  <option value="selected_passages" disabled={!selectedPassages?.length && !passages.length}>Exact selected passages</option>
+                </select>
+              </label>
+              {scope.mode === "specific_sources" && <fieldset className="mt-2 min-w-0">
+                <legend className="font-medium text-foreground">Select sources</legend>
+                <label className="block">Filter by source name
+                  <input type="search" value={sourceFilter} onChange={event => setSourceFilter(event.target.value)}
+                    className="mt-1 min-h-11 w-full rounded-md border bg-background px-2 text-foreground" />
+                </label>
+                <p role="status">{sources.length} selected across all sources</p>
+                <div className="max-h-44 overflow-y-auto">
+                  {options?.source_candidates?.filter(candidate => candidate.title.toLowerCase().includes(sourceFilter.trim().toLowerCase())).map(candidate => {
+                    const matches = (source: typeof sources[number]) => source.kind === candidate.kind && source.source_id === candidate.source_id;
+                    const selected = sources.some(matches);
+                    return <label key={candidate.source_id} className="flex min-h-11 items-center gap-2 py-1">
+                      <input type="checkbox" checked={selected} disabled={!candidate.eligible && !selected}
+                        onChange={() => onScopeChange({ mode: "specific_sources", passages: [],
+                          sources: selected ? sources.filter(source => !matches(source)) : [...sources, {
+                            kind: candidate.kind, source_id: candidate.source_id, expected_version_id: candidate.version_id,
+                          }],
+                        })} />
+                      <span className="min-w-0 wrap-anywhere">{candidate.title}
+                        {candidate.ineligible_reason && <span className="block">{candidate.ineligible_reason}</span>}
+                      </span>
+                    </label>;
+                  })}
+                  {sources.filter(source => !options?.source_candidates?.some(candidate => candidate.kind === source.kind && candidate.source_id === source.source_id)).map(source =>
+                    <label key={source.source_id} className="flex min-h-11 items-center gap-2">
+                      <input type="checkbox" checked onChange={() => onScopeChange({ mode: "specific_sources", passages: [],
+                        sources: sources.filter(item => item !== source),
+                      })} />
+                      Removed source
+                    </label>
+                  )}
+                </div>
+              </fieldset>}
+              {scope.mode === "selected_passages" && <p>{passages.length} passages for this question</p>}
+              {scopeInvalid && <p>Choose current evidence before applying.</p>}
+            </> : <p>{options?.evidence_summary}</p>}
           </div>
         </details>
 
@@ -696,7 +757,7 @@ export function WorkspaceConfigureRunForm({
           <Button type="button" variant="outline" onClick={onCancel} disabled={saving}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!canApply}>
+          <Button type="submit" disabled={!canApply || scopeInvalid}>
             {saving ? "Applying…" : "Apply"}
           </Button>
         </div>
@@ -709,6 +770,7 @@ export function WorkspaceConfigureRunModal({
   open,
   onOpenChange,
   triggerRef,
+  selectedPassages,
   options,
   loading,
   loadError,
@@ -722,6 +784,7 @@ export function WorkspaceConfigureRunModal({
 }: WorkspaceConfigureRunModalProps) {
   const [draftExecution, setDraftExecution] =
     React.useState<WorkspaceConfigureRunDraft>(activeExecution);
+  const [scope, setScope] = React.useState<SourceScope>(activeExecution.source_scope ?? { mode: "all_eligible", sources: [], passages: [] });
   const [rememberForChat, setRememberForChat] = React.useState(false);
   const wasOpenRef = React.useRef(false);
 
@@ -729,6 +792,7 @@ export function WorkspaceConfigureRunModal({
     if (open && !wasOpenRef.current) {
       setDraftExecution(structuredClone(activeExecution));
       setRememberForChat(false);
+      setScope(activeExecution.source_scope ?? { mode: "all_eligible", sources: [], passages: [] });
     }
     wasOpenRef.current = open;
   }, [open, activeExecution]);
@@ -781,6 +845,7 @@ export function WorkspaceConfigureRunModal({
           mode: "manual",
           automatic_policy: draftExecution.automatic_policy,
           manual_target: draftExecution.manual_target,
+          source_scope: scope,
         },
         rememberForChat,
       });
@@ -791,6 +856,7 @@ export function WorkspaceConfigureRunModal({
         mode: "automatic",
         automatic_policy: draftExecution.automatic_policy,
         manual_target: null,
+        source_scope: scope,
       },
       rememberForChat,
     });
@@ -835,6 +901,9 @@ export function WorkspaceConfigureRunModal({
           </div>
 
           <WorkspaceConfigureRunForm
+            scope={scope}
+            selectedPassages={selectedPassages}
+            onScopeChange={setScope}
             options={options}
             loading={loading}
             loadError={loadError}

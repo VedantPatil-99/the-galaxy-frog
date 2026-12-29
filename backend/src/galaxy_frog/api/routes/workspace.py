@@ -45,7 +45,7 @@ from galaxy_frog.api.workspace_schemas import (
     NotebookListResponse,
     WorkspaceDocumentListResponse,
     WorkspaceFrameResponse,
-    WorkspaceSearchQuery,
+    WorkspaceScopedSearchQuery,
     WorkspaceSearchResponse,
     WorkspaceSessionResponse,
     WorkspaceSourceListResponse,
@@ -63,6 +63,7 @@ from galaxy_frog.db.vision_repository import SqlAlchemyVisionRepository
 from galaxy_frog.db.workspace import WorkspaceRepository
 from galaxy_frog.db.workspace_documents import DocumentImport, WorkspaceDocumentRepository
 from galaxy_frog.db.workspace_page_ocr import WorkspacePageOCRRepository
+from galaxy_frog.db.workspace_prepared_inputs import validate_source_scope_for_save
 from galaxy_frog.db.workspace_search import search_workspace_sources
 from galaxy_frog.db.workspace_sources import WorkspaceSourceRepository
 from galaxy_frog.db.workspace_text import WorkspaceTextRepository
@@ -97,6 +98,7 @@ from galaxy_frog.domain.workspace_ocr import (
     WorkspacePageOCRConsent,
     WorkspacePageOCRProvider,
 )
+from galaxy_frog.domain.workspace_prepared_input import WorkspaceSourceScopeError
 from galaxy_frog.domain.workspace_text import (
     WorkspaceTextDraft,
     WorkspaceTextNotFound,
@@ -127,20 +129,57 @@ def notebook_not_found() -> ApiError:
 
 @router.post("/notebooks/{notebook_id}/search")
 async def search_notebook_sources(
-    notebook_id: UUID, query: WorkspaceSearchQuery, identity: Creator, repository: Repository
+    notebook_id: UUID,
+    query: WorkspaceScopedSearchQuery,
+    identity: Creator,
+    repository: Repository,
 ) -> WorkspaceSearchResponse:
     try:
         await repository.get_notebook(identity.account_id, notebook_id)
     except NotebookNotFound:
         raise notebook_not_found() from None
+    if query.source_scope is not None:
+        try:
+            await validate_source_scope_for_save(
+                repository.session, identity.account_id, notebook_id, query.source_scope
+            )
+        except WorkspaceSourceScopeError as exc:
+            raise ApiError(
+                status_code=exc.status_code,
+                code=exc.code,
+                message=exc.message,
+                retryable=False,
+            ) from None
     started = perf_counter()
     rows = await search_workspace_sources(
-        repository.session, identity.account_id, notebook_id, query.query
+        repository.session,
+        identity.account_id,
+        notebook_id,
+        query.query,
+        source_scope=query.source_scope,
     )
+    hits = [workspace_search_hit(row) for row in rows]
+    if query.source_scope is not None and query.source_scope.mode == "selected_passages":
+        pinned = {
+            (
+                item.kind,
+                str(item.source_id),
+                item.evidence_id,
+            )
+            for item in query.source_scope.passages
+        }
+        hits = [
+            hit
+            for hit in hits
+            if (
+                hit.kind,
+                str(hit.source.video_id if hit.kind == "video" else hit.source.source_id),
+                hit.unit_id if hit.kind == "video" else str(hit.block.block_id),
+            )
+            in pinned
+        ]
     query_ms = (perf_counter() - started) * 1_000
-    return WorkspaceSearchResponse(
-        query_ms=round(query_ms, 3), hits=tuple(workspace_search_hit(row) for row in rows)
-    )
+    return WorkspaceSearchResponse(query_ms=round(query_ms, 3), hits=tuple(hits))
 
 
 @router.post(

@@ -40,7 +40,8 @@ function makeTurn(overrides: Partial<WorkspaceTurn["run"]> = {}, turnOverrides: 
       revision: 2,
       failure: null,
       retry_of_run_id: null,
-      execution: { claims: 1, possible_dispatch_at: "2026-11-24T00:00:01Z" },
+      evidence_items: [],
+      execution: { attempts: [], claims: 1, possible_dispatch_at: "2026-11-24T00:00:01Z" },
       settings: {
         provider: "ollama",
         policy: "local-pasted-text-v1",
@@ -97,7 +98,7 @@ test("hides Retry run for evidence_unavailable and hides answers on both withdra
   const evidenceLost = makeTurn({
     status: "failed",
     failure: "evidence_unavailable",
-    evidence: null,
+    evidence: null, evidence_items: [],
     answer: null,
   })
   const evidenceLostMarkup = renderToStaticMarkup(
@@ -113,7 +114,7 @@ test("hides Retry run for evidence_unavailable and hides answers on both withdra
   expect(evidenceLostMarkup).toContain("Restore question")
 
   for (const failure of ["access_changed", "model_unavailable"] as const) {
-    const retryable = makeTurn({ status: "failed", failure, evidence: null, answer: null })
+    const retryable = makeTurn({ status: "failed", failure, evidence: null, evidence_items: [], answer: null })
     const markup = renderToStaticMarkup(
       <WorkspaceSavedTurns
         history={makeHistory([retryable])}
@@ -134,7 +135,7 @@ test("renders Sources controls and handles cited, empty uncited, and withdrawn s
     { turn_id: "turn-2", sequence: 2, question: "Unanswered?" },
   )
   const withdrawn = makeTurn(
-    { status: "failed", failure: "evidence_unavailable", evidence: null, answer: null, run_id: "run-3" },
+    { status: "failed", failure: "evidence_unavailable", evidence: null, evidence_items: [], answer: null, run_id: "run-3" },
     { turn_id: "turn-3", sequence: 3, question: "Withdrawn?" },
   )
 
@@ -179,11 +180,11 @@ test("renders Sources controls and handles cited, empty uncited, and withdrawn s
   expect(expandedMarkup).toContain("Cited evidence is unavailable for this answer.")
 
   const accessChanged = makeTurn(
-    { status: "failed", failure: "access_changed", evidence: null, answer: null, run_id: "run-4" },
+    { status: "failed", failure: "access_changed", evidence: null, evidence_items: [], answer: null, run_id: "run-4" },
     { turn_id: "turn-4", sequence: 4, question: "Access lost?" },
   )
   const completedNoEvidence = makeTurn(
-    { status: "completed", evidence: null, answer: { blocks: [{ text: "Summary only.", citations: [] }] }, run_id: "run-5" },
+    { status: "completed", evidence: null, evidence_items: [], answer: { blocks: [{ text: "Summary only.", citations: [] }] }, run_id: "run-5" },
     { turn_id: "turn-5", sequence: 5, question: "Missing evidence?" },
   )
   const edgeExpandedMarkup = renderToStaticMarkup(
@@ -208,7 +209,7 @@ test("mergeTurns never resurrects a completed answer over an equal-revision with
       status: "failed",
       failure,
       revision: 2,
-      evidence: null,
+      evidence: null, evidence_items: [],
       answer: null,
     })
     expect(mergeTurns([withdrawn], [completed])).toEqual([withdrawn])
@@ -305,7 +306,7 @@ test("executeTurnInspect forwards invoker id and ignores late, mismatched, or un
     status: "failed",
     failure: "evidence_unavailable",
     revision: 3,
-    evidence: null,
+    evidence: null, evidence_items: [],
     answer: null,
   })
   await executeTurnInspect({

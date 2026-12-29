@@ -12,7 +12,10 @@ from galaxy_frog.domain.workspace_run_options import (
     WorkspaceRunConfigurationError,
     WorkspaceRunExecutionConfig,
     WorkspaceRunOptionsResponse,
+    WorkspaceRunSourceCandidate,
     WorkspaceRunTarget,
+    WorkspaceSourceKind,
+    WorkspaceSourceScopeConfig,
 )
 
 DEFAULT_EVIDENCE_SUMMARY = (
@@ -85,6 +88,7 @@ def _evaluate_cloud_candidate(
     configured_cloud_model: str | None,
     effective_execution: WorkspaceRunExecutionConfig,
     supports_manual_cloud: bool,
+    supports_cloud_fallback: bool,
     cloud_credentials_configured: bool,
 ) -> WorkspaceRunCandidateOption:
     excluded_by_policy = (
@@ -130,7 +134,7 @@ def _evaluate_cloud_candidate(
         status=status,
         reason_code=reason_code,
         reason=reason,
-        available_under_automatic=False,
+        available_under_automatic=manual_ready and supports_cloud_fallback,
         available_under_manual=manual_ready,
     )
 
@@ -151,13 +155,25 @@ def _evaluate_effective_target(
 ]:
     if effective_execution.mode == "automatic":
         if effective_execution.automatic_policy == "local_with_cloud_fallback":
-            return (
-                "unavailable",
-                "cloud_fallback_disabled",
-                "Automatic cloud fallback is gated until cloud execution and fallback are enabled.",
-                None,
-                None,
-            )
+            if not cloud_candidate.available_under_automatic:
+                return (
+                    "unavailable",
+                    "cloud_fallback_disabled",
+                    "Reviewed Gemini fallback is unavailable.",
+                    None,
+                    None,
+                )
+            if local_candidate.status != "ready":
+                return (
+                    "ready",
+                    None,
+                    None,
+                    WorkspaceRunTarget(
+                        provider="gemini",
+                        model=cloud_candidate.model,
+                    ),
+                    None,
+                )
         if local_candidate.status != "ready":
             return (
                 local_candidate.status,
@@ -269,6 +285,97 @@ def _evaluate_effective_target(
     return ("ready", None, None, target, None)
 
 
+def _evaluate_source_scope(
+    source_scope: WorkspaceSourceScopeConfig,
+    source_candidates: tuple[WorkspaceRunSourceCandidate, ...],
+) -> tuple[str, str | None, str | None, int, str]:
+    eligible_count = sum(1 for item in source_candidates if item.eligible)
+    by_key = {(item.kind, item.source_id): item for item in source_candidates}
+
+    if source_scope.mode == "all_eligible":
+        if eligible_count == 0:
+            return (
+                "unavailable",
+                "source_scope_empty",
+                "No eligible sources in this notebook yet.",
+                0,
+                "All eligible sources (0 ready in notebook).",
+            )
+        return (
+            "ready",
+            None,
+            None,
+            eligible_count,
+            f"All {eligible_count} eligible source(s) in this notebook.",
+        )
+
+    if source_scope.mode == "specific_sources":
+        selected_count = len(source_scope.sources)
+        for target in source_scope.sources:
+            candidate = by_key.get((target.kind, target.source_id))
+            if candidate is None:
+                return (
+                    "unavailable",
+                    "source_scope_unavailable",
+                    "One or more selected sources were removed or are unavailable in this notebook.",
+                    eligible_count,
+                    f"{selected_count} specific source(s) selected (contains unavailable source).",
+                )
+            if not candidate.eligible:
+                return (
+                    "unavailable",
+                    "source_scope_unavailable",
+                    candidate.ineligible_reason
+                    or f"{candidate.title} has no indexed evidence available.",
+                    eligible_count,
+                    f"{selected_count} specific source(s) selected (contains ineligible source).",
+                )
+            if (
+                target.expected_version_id is not None
+                and target.expected_version_id != candidate.version_id
+            ):
+                return (
+                    "unavailable",
+                    "source_scope_stale",
+                    f"{candidate.title} was updated since selection. Review and re-apply scope.",
+                    eligible_count,
+                    f"{selected_count} specific source(s) selected (version updated).",
+                )
+        return (
+            "ready",
+            None,
+            None,
+            eligible_count,
+            f"{selected_count} specific source(s) selected in this notebook.",
+        )
+
+    passage_count = len(source_scope.passages)
+    for passage in source_scope.passages:
+        source_kind: WorkspaceSourceKind = (
+            "document" if passage.kind == "page_ocr" else passage.kind
+        )
+        candidate = by_key.get((source_kind, passage.source_id))
+        if (
+            candidate is None
+            or not candidate.eligible
+            or (source_kind != "video" and candidate.version_id != passage.version_id)
+        ):
+            return (
+                "unavailable",
+                "passage_scope_stale",
+                "One or more selected passages reference a removed or updated source.",
+                eligible_count,
+                f"{passage_count} exact passage(s) pinned (contains stale passage).",
+            )
+    return (
+        "ready",
+        None,
+        None,
+        eligible_count,
+        f"{passage_count} exact passage(s) pinned for next question only.",
+    )
+
+
 def evaluate_workspace_run_options(
     *,
     chat_id: UUID,
@@ -283,7 +390,8 @@ def evaluate_workspace_run_options(
     supports_manual_cloud: bool = False,
     supports_cloud_fallback: bool = False,
     cloud_credentials_configured: bool = False,
-    evidence_summary: str = DEFAULT_EVIDENCE_SUMMARY,
+    evidence_summary: str | None = None,
+    source_candidates: tuple[WorkspaceRunSourceCandidate, ...] = (),
 ) -> WorkspaceRunOptionsResponse:
     has_pending_override = pending_settings.execution is not None
     effective_execution = pending_settings.execution or preferences.execution
@@ -299,6 +407,7 @@ def evaluate_workspace_run_options(
         configured_cloud_model=configured_cloud_model,
         effective_execution=effective_execution,
         supports_manual_cloud=supports_manual_cloud,
+        supports_cloud_fallback=supports_cloud_fallback,
         cloud_credentials_configured=cloud_credentials_configured,
     )
 
@@ -344,10 +453,7 @@ def evaluate_workspace_run_options(
         candidates.append(stale_candidate)
 
     fallback_status: WorkspaceOptionAvailability = (
-        "ready"
-        if supports_cloud_fallback
-        and (local_candidate.status == "ready" or cloud_credentials_configured)
-        else "unavailable"
+        "ready" if cloud_candidate.available_under_automatic else "unavailable"
     )
     automatic_policies = [
         WorkspaceAutomaticPolicyOption(
@@ -363,7 +469,7 @@ def evaluate_workspace_run_options(
             policy="local_with_cloud_fallback",
             label="Local with approved Gemini fallback",
             description=(
-                "Try local Ollama first, then offer reviewed Gemini fallback if local fails."
+                "Use reviewed Gemini only if Ollama is conclusively unavailable before dispatch."
             ),
             status=fallback_status,
             reason_code=None if supports_cloud_fallback else "cloud_fallback_disabled",
@@ -376,6 +482,14 @@ def evaluate_workspace_run_options(
         ),
     ]
 
+    (
+        effective_source_scope_status,
+        effective_source_reason_code,
+        effective_source_reason,
+        eligible_source_count,
+        computed_evidence_summary,
+    ) = _evaluate_source_scope(effective_execution.source_scope, source_candidates)
+
     return WorkspaceRunOptionsResponse(
         chat_id=chat_id,
         effective_execution=effective_execution,
@@ -384,6 +498,13 @@ def evaluate_workspace_run_options(
         effective_reason_code=effective_reason_code,
         effective_reason=effective_reason,
         effective_target=effective_target,
+        effective_source_scope_status=(
+            "ready" if effective_source_scope_status == "ready" else "unavailable"
+        ),
+        effective_source_reason_code=effective_source_reason_code,
+        effective_source_reason=effective_source_reason,
+        eligible_source_count=eligible_source_count,
+        source_candidates=list(source_candidates),
         preferences=preferences,
         pending_settings=pending_settings,
         capabilities=WorkspaceRunCapabilities(
@@ -393,7 +514,9 @@ def evaluate_workspace_run_options(
         ),
         automatic_policies=automatic_policies,
         candidates=candidates,
-        evidence_summary=evidence_summary,
+        evidence_summary=(
+            evidence_summary if evidence_summary is not None else computed_evidence_summary
+        ),
     )
 
 

@@ -65,10 +65,10 @@ test("a durable send posts only the pinned intent and reads it back through the 
   const passage = { source_id: "source", version_id: "version", block_id: "block" }
   const intent = { question: "What moves?", submission_key: "attempt", draft_revision: 1, passage }
   const turn: WorkspaceTurn = { turn_id: "turn", sequence: 1, question: intent.question, created_at: "2026-11-23T00:00:00Z", passage,
-    run: { run_id: "run", status: "queued", revision: 0, failure: null, evidence: null, answer: null,
+    run: { run_id: "run", status: "queued", revision: 0, failure: null, evidence: null, evidence_items: [], answer: null,
       settings: { model: "qwen3:4b", provider: "ollama", policy: "local-pasted-text-v1", required_revision: null, execution_mode: "automatic", automatic_policy: "local_only" },
       model_revision_at_dispatch: null, retry_of_run_id: null,
-      execution: { claims: 0, possible_dispatch_at: null } } }
+      execution: { attempts: [], claims: 0, possible_dispatch_at: null } } }
   const session = createWorkspaceSession(first, "legacy", () => {}, () => "legacy", async (path, init) => {
     expect(path).toBe("/api/proxy/v1/workspace/notebooks/notebook/chats/chat/turns")
     expect(new Headers(init?.headers).get("x-workspace-account")).toBe(first)
@@ -85,14 +85,14 @@ test("a durable send posts only the pinned intent and reads it back through the 
 test("reconnect, Stop and explicit retry use the account-bound run endpoints", async () => {
   const stopped: WorkspaceTurn = { turn_id: "turn", sequence: 1, question: "What moves?", created_at: "2026-11-24T00:00:00Z",
     passage: { source_id: "source", version_id: "version", block_id: "block" }, run: {
-      run_id: "run", status: "stopped", revision: 2, failure: null, evidence: null, answer: null,
-      retry_of_run_id: null, execution: { claims: 1, possible_dispatch_at: "2026-11-24T00:00:01Z" },
+      run_id: "run", status: "stopped", revision: 2, failure: null, evidence: null, evidence_items: [], answer: null,
+      retry_of_run_id: null, execution: { attempts: [], claims: 1, possible_dispatch_at: "2026-11-24T00:00:01Z" },
       settings: { provider: "ollama", policy: "local-pasted-text-v1", model: "qwen3:4b", required_revision: null, execution_mode: "automatic", automatic_policy: "local_only" },
       model_revision_at_dispatch: "fixture",
     } }
   const linked: WorkspaceTurn = { ...stopped, turn_id: "next-turn", sequence: 2, run: {
     ...stopped.run, run_id: "next-run", status: "queued", revision: 0, retry_of_run_id: "run",
-    model_revision_at_dispatch: null, execution: { claims: 0, possible_dispatch_at: null },
+    model_revision_at_dispatch: null, execution: { attempts: [], claims: 0, possible_dispatch_at: null },
   } }
   const observed: Array<[string, string, unknown]> = []
   const session = createWorkspaceSession(first, "legacy", () => {}, () => "legacy", async (path, init) => {

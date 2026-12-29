@@ -1,13 +1,18 @@
 """Typed configuration for the Galaxy Frog application."""
 
 import re
+from datetime import UTC, datetime
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
 from pydantic import EmailStr, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from galaxy_frog.domain.providers import GEMINI_TEXT_MODELS
+from galaxy_frog.domain.workspace_gemini import WorkspaceGeminiTerms
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 _REPOSITORY_ENV_FILE = _REPOSITORY_ROOT / ".env"
@@ -85,6 +90,8 @@ class Settings(BaseSettings):
     vlm_provider: Literal["disabled", "ollama", "gemini"] = "disabled"
     vlm_timeout_seconds: float = Field(default=120, gt=0, le=300)
     qwen_visual_revision: str = "afc393e3572c07db0bc84aa460d928a16c75f3fbb9ca9e0dccc4fbd2dafb573e"
+    workspace_gemini_terms: WorkspaceGeminiTerms | None = None
+    workspace_gemini_automatic_fallback: bool = False
     gemini_api_key: SecretStr | None = None
     gemini_project_id: str | None = None
     gemini_study_api_key: SecretStr | None = None
@@ -146,6 +153,21 @@ class Settings(BaseSettings):
         if self.cohere_embedding_mode == "trial":
             return None if self.app_env == "production" else Decimal(0)
         return self.cohere_embedding_usd_per_million_tokens
+
+    def verified_workspace_gemini(self) -> WorkspaceGeminiTerms | None:
+        terms = self.workspace_gemini_terms
+        if (
+            terms is not None
+            and self.gemini_api_key is not None
+            and terms.credential_sha256
+            == sha256(self.gemini_api_key.get_secret_value().encode()).hexdigest()
+            and terms.project_id == self.gemini_project_id
+            and terms.model == self.gemini_generation_model
+            and terms.model in GEMINI_TEXT_MODELS
+            and terms.active(datetime.now(UTC))
+        ):
+            return terms
+        return None
 
     @field_validator("supabase_url")
     @classmethod

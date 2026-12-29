@@ -4,11 +4,14 @@ import asyncio
 import os
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
 from fastapi import FastAPI, Request, Response
+from pydantic import SecretStr
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.test_workspace_auth import AUTH_URL, KEY, auth_settings
@@ -18,6 +21,7 @@ from galaxy_frog.api.app import create_app
 from galaxy_frog.api.workspace_auth import get_workspace_identity_verifier
 from galaxy_frog.db.workspace import WorkspaceNotebookRow
 from galaxy_frog.db.workspace_text import WorkspaceTextSourceRow
+from galaxy_frog.domain.workspace_gemini import WorkspaceGeminiReview, WorkspaceGeminiTerms
 from galaxy_frog.entrypoints.workspace_chat_worker import run_workspace_chat_worker
 
 database = os.environ["DATABASE_URL"]
@@ -31,6 +35,57 @@ settings = auth_settings(
     generation_model_revision="fixture-digest",
     ingestion_poll_seconds=0.25,
 )
+browser_cloud = os.getenv("WORKSPACE_BROWSER_GEMINI") == "1"
+if browser_cloud:
+    model = "gemini-3.5-flash-lite"
+    project = "fixture-" + os.environ["WORKSPACE_BROWSER_ACCOUNT"].replace("-", "")[:20]
+    key = "synthetic-browser-fixture"
+    now = datetime.now(UTC)
+    limits = {"requests_per_minute": 4, "requests_per_day": 10, "input_tokens_per_minute": 50_000}
+    terms = WorkspaceGeminiTerms.model_validate(
+        {
+            "project_id": project,
+            "model": model,
+            "verified_until": now + timedelta(hours=1),
+            "credentials_verified": True,
+            "credential_sha256": sha256(key.encode()).hexdigest(),
+            "private_content_permitted": True,
+            "tier": "paid",
+            "terms_effective": now.date(),
+            "processing_and_retention": "Synthetic Gemini review for browser verification.",
+            "pricing_effective": now.date(),
+            "input_usd_per_million": "0.30",
+            "output_usd_per_million": "2.50",
+            "output_token_limit": 512,
+            "account_limits": limits,
+            "project_limits": limits,
+        }
+    )
+    settings = settings.model_copy(
+        update={
+            "gemini_api_key": SecretStr(key),
+            "gemini_project_id": project,
+            "gemini_generation_model": model,
+            "workspace_gemini_terms": terms,
+        }
+    )
+
+
+async def fake_browser_gemini(review: WorkspaceGeminiReview) -> tuple[object, dict[str, int]]:
+    assert browser_cloud and "Controlled glacier excerpt." in review.provider_input
+    assert "Excluded glacier excerpt." not in review.provider_input
+    return {
+        "blocks": [
+            {
+                "text": "Reviewed browser answer.",
+                "citations": [
+                    {"reference": "E1", "quote": "Controlled glacier excerpt."},
+                ],
+            }
+        ]
+    }, {"input_tokens": 50, "output_tokens": 12}
+
+
 app = create_app(settings)
 app_lifespan = app.router.lifespan_context
 _drop_next_acknowledgement = True
@@ -84,7 +139,12 @@ async def browser_lifespan(application: FastAPI) -> AsyncGenerator[None]:
         engine: AsyncEngine = application.state.database_engine
         stop = asyncio.Event()
         worker = asyncio.create_task(
-            run_workspace_chat_worker(settings, async_sessionmaker(engine), stop)
+            run_workspace_chat_worker(
+                settings,
+                async_sessionmaker(engine),
+                stop,
+                gemini=fake_browser_gemini if browser_cloud else None,
+            )
         )
         try:
             yield

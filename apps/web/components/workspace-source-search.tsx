@@ -3,6 +3,7 @@
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass"
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react"
 
+import { Dialog } from "@base-ui/react/dialog"
 import { Button } from "@/components/ui/button"
 import { Disclosure } from "@/components/ui/disclosure"
 import { WorkspaceChatPicker } from "@/components/workspace-chat-picker"
@@ -14,6 +15,7 @@ import type {
   WorkspaceAnswer,
   WorkspaceChat,
   WorkspaceChatPreferences,
+  WorkspaceGeminiReview,
   WorkspacePendingRunSettings,
   WorkspaceRunExecutionConfig,
   WorkspaceRunOptionsResponse,
@@ -51,6 +53,7 @@ function executionsEqual(
   return (
     left.mode === right.mode &&
     left.automatic_policy === right.automatic_policy &&
+    JSON.stringify(left.source_scope ?? null) === JSON.stringify(right.source_scope ?? null) &&
     left.manual_target?.provider === right.manual_target?.provider &&
     left.manual_target?.model === right.manual_target?.model &&
     (left.manual_target?.required_revision ?? null) === (right.manual_target?.required_revision ?? null)
@@ -98,6 +101,7 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
     getWorkspaceRunOptions,
     saveWorkspaceChatPreferences,
     saveWorkspacePendingRunSettings,
+    prepareWorkspaceGemini,
     submitWorkspaceTurn,
   } = useWorkspaceSession().api
   const field = useId()
@@ -144,17 +148,30 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
   }, [configureOpen, localPendingOverride, serverPending, preferences])
   const history = useWorkspaceTurns(notebookId, chat?.chat_id, onExpired)
   const hasDraft = Boolean(draft.text.trim())
+  const [review, setReview] = useState<{ view: WorkspaceGeminiReview; revision: number; settingsRevision: number } | null>(null)
+  const sendRef = useRef<HTMLButtonElement>(null)
+  const selectedPassages = selected.flatMap(hit => hit.kind === "video" ? [] : [{
+    kind: hit.kind, source_id: hit.source.source_id, version_id: hit.source.version_id,
+    evidence_id: hit.block.block_id, section_number: hit.kind === "text" ? null : hit.section_number,
+  }])
   const passage = chat && selected.length === 1 && selected[0].kind === "text" ? selected[0] : null
   const activeExecution: WorkspaceRunExecutionConfig =
     localPendingOverride ??
     serverPending?.execution ??
     preferences?.execution ?? { mode: "automatic", automatic_policy: "local_only", manual_target: null }
   const hasPendingOverride = Boolean(localPendingOverride ?? serverPending?.execution)
+  const activeScope = activeExecution.source_scope
+  const scopeLabel = activeScope?.mode === "selected_passages"
+    ? `${activeScope.passages.length} exact passages`
+    : activeScope?.mode === "specific_sources"
+      ? `${activeScope.sources.length} selected sources`
+      : passage && !hasPendingOverride && !activeExecution.manual_target?.provider.includes("gemini")
+        && activeExecution.automatic_policy === "local_only" ? "1 exact passage" : "All eligible sources"
   const effectiveOptionsStatus = localPendingOverride
     ? (runOptions ? evaluateDraftStatus(runOptions, localPendingOverride) : null)
     : (runOptions?.effective_status ?? null)
   const blockedByExecutionStatus = Boolean(
-    !replay && passage && effectiveOptionsStatus !== null && effectiveOptionsStatus !== "ready",
+    !replay && chat && effectiveOptionsStatus !== null && effectiveOptionsStatus !== "ready",
   )
 
   useEffect(() => () => {
@@ -268,9 +285,14 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
     setSaveConfigError(null)
     try {
       if (rememberForChat) {
+        const reusableScope = execution.source_scope?.mode === "selected_passages"
+          ? preferences.execution.source_scope : execution.source_scope
         const updatedChat = await saveWorkspaceChatPreferences(notebookId, chatId, {
-          execution,
+          execution: { ...execution, source_scope: reusableScope },
           expected_revision: preferences.revision,
+          pending_passages: execution.source_scope?.mode === "selected_passages"
+            ? { scope: execution.source_scope, expected_pending_revision: serverPending.revision }
+            : undefined,
         })
         setPreferences(updatedChat.preferences)
         setServerPending(updatedChat.pending_settings)
@@ -358,7 +380,7 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
     }
   }
 
-  async function saveTurn(signal: AbortSignal) {
+  async function saveTurn(signal: AbortSignal, approved = false) {
     const clickedText = draft.text
     const submission = await draft.prepareSubmission(replay ? { text: replay.question, revision: replay.draft_revision } : undefined)
     if (!submission) throw new Error("Save or reconcile the draft before sending.")
@@ -366,16 +388,39 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
       draft.finishSubmission(submission, false)
       throw new Error("Your question changed while the draft saved. Review the draft and Send again.")
     }
-    const intent: WorkspaceTurnIntent | null = replay ?? (passage && {
-      submission_key: crypto.randomUUID(), question: submission.text, draft_revision: submission.revision,
-      passage: { source_id: passage.source.source_id, version_id: passage.source.version_id, block_id: passage.block.block_id },
-      execution: activeExecution,
-      pending_settings_revision: localPendingOverride ? null : (serverPending?.revision ?? null),
-    })
-    if (!intent) {
-      draft.finishSubmission(submission, false)
+    const cloud = activeExecution.manual_target?.provider === "gemini"
+      || (activeExecution.mode !== "manual" && activeExecution.automatic_policy === "local_with_cloud_fallback")
+    if (!replay && cloud && !approved) {
+      try {
+        if (!serverPending || localPendingOverride) throw new Error("Save run settings before reviewing Gemini.")
+        const view = await prepareWorkspaceGemini(notebookId, chatId, {
+          question: submission.text, draft_revision: submission.revision,
+          pending_settings_revision: serverPending.revision,
+        }, signal)
+        if (!signal.aborted) setReview({ view, revision: submission.revision, settingsRevision: serverPending.revision })
+      } finally {
+        draft.finishSubmission(submission, false)
+      }
       return
     }
+    if (approved && (!review || !cloud || review.revision !== submission.revision
+      || review.settingsRevision !== serverPending?.revision
+      || review.view.prepared.question !== submission.text || Date.parse(review.view.expires_at) <= Date.now())) {
+      draft.finishSubmission(submission, false)
+      setReview(null)
+      throw new Error("The Gemini review expired or changed. Send again to review the current question.")
+    }
+    const legacyPin = !approved && passage && (activeExecution.source_scope?.mode ?? "all_eligible") === "all_eligible" && !hasPendingOverride ? {
+      source_id: passage.source.source_id, version_id: passage.source.version_id, block_id: passage.block.block_id,
+    } : undefined
+    const intent: WorkspaceTurnIntent = replay ?? {
+      submission_key: crypto.randomUUID(), question: submission.text, draft_revision: submission.revision,
+      passage: legacyPin,
+      prepared_input_id: approved ? review?.view.prepared.prepared_input_id : undefined,
+      execution: activeExecution,
+      pending_settings_revision: localPendingOverride ? null : (serverPending?.revision ?? null),
+    }
+    if (approved) setReview(null)
     writePendingTurn(accountId, notebookId, chatId, intent)
     try {
       const saved = await submitWorkspaceTurn(notebookId, chatId, intent, signal)
@@ -386,7 +431,8 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
       setServerPending(current => current ? { execution: null, revision: current.execution !== null ? current.revision + 1 : current.revision } : current)
       setReplay(null)
       history.accepted(saved)
-      onConsumed(intent.passage.block_id)
+      if (intent.passage) onConsumed(intent.passage.block_id)
+      for (const item of intent.execution?.source_scope?.passages ?? []) onConsumed(item.evidence_id)
       void loadRunOptions()
     } catch (caught) {
       const uncertain = caught instanceof ApiClientError && (caught.status === 0 || caught.status >= 500
@@ -420,7 +466,7 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
     setResult(null)
     const started = performance.now()
     try {
-      if (passage || replay) {
+      if (chat || replay) {
         await saveTurn(controller.signal)
         return
       }
@@ -438,8 +484,27 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
     }
   }
 
-  const canSend = !pending && (Boolean(replay) || (selected.length > 0 && hasDraft && !(passage && history.active) && !blockedByExecutionStatus))
-  const durable = Boolean(chat && (passage || replay || !selected.length))
+  async function approveReview() {
+    if (request.current || !review) return
+    const controller = new AbortController()
+    request.current = controller
+    setPending(true)
+    setError("")
+    try {
+      await saveTurn(controller.signal, true)
+    } catch (caught) {
+      if (!controller.signal.aborted) {
+        if (caught instanceof ApiClientError && caught.status === 401) onExpired()
+        else setError(caught instanceof Error ? caught.message : "The run could not be accepted.")
+      }
+    } finally {
+      request.current = null
+      if (!controller.signal.aborted) setPending(false)
+    }
+  }
+
+  const canSend = !pending && (Boolean(replay) || ((chat || selected.length > 0) && hasDraft && !history.active && !blockedByExecutionStatus))
+  const durable = Boolean(chat)
   const statusText = {
     saved: draft.text ? "Draft saved" : "",
     saving: "Saving draft…",
@@ -450,6 +515,43 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
   }[draft.status]
   const body = (
     <>
+      <Dialog.Root open={Boolean(review)} onOpenChange={open => { if (!open && !pending) setReview(null) }}>
+        {review && <Dialog.Portal>
+          <Dialog.Backdrop className="workspace-portal fixed inset-0 z-50 bg-black/50" />
+          <Dialog.Popup finalFocus={sendRef} className="workspace-portal fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-1.5rem)] w-[min(36rem,calc(100vw-1.5rem))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border bg-card text-foreground shadow-xl">
+            <header className="border-b p-4">
+              <Dialog.Title className="font-semibold">Review Gemini disclosure</Dialog.Title>
+              <Dialog.Description className="mt-1 text-sm text-muted-foreground">
+                {review.view.disclosure.trigger === "manual" ? "Gemini will receive this request when the run starts."
+                  : "Gemini may receive this request only if local Ollama is unavailable before dispatch."}
+              </Dialog.Description>
+            </header>
+            <div className="min-h-0 space-y-3 overflow-y-auto p-4 text-sm">
+              <p className="wrap-anywhere">{review.view.disclosure.recipient} · {review.view.disclosure.model}</p>
+              <p>{review.view.disclosure.processing_and_retention} <a className="underline" href={review.view.disclosure.terms_url} target="_blank" rel="noreferrer">Terms effective {review.view.disclosure.terms_effective}</a></p>
+              <p>Estimated USD {review.view.disclosure.estimated_usd} using up to {review.view.disclosure.input_token_estimate} estimated input tokens and {review.view.disclosure.output_token_limit} output tokens. Actual usage and billing may differ. <a className="underline" href={review.view.disclosure.pricing_url} target="_blank" rel="noreferrer">Rates effective {review.view.disclosure.pricing_effective}</a></p>
+              <dl className="space-y-1">
+                {([["Account", review.view.disclosure.account_limits], ["Project", review.view.disclosure.project_limits]] as const).map(([label, limits]) =>
+                  <div key={label}><dt className="font-medium">{label} limits</dt><dd>{limits.requests_per_minute} requests/min, {limits.input_tokens_per_minute} input tokens/min, {limits.requests_per_day} requests/day.</dd></div>
+                )}
+              </dl>
+              <h3 className="font-medium">Exact provider input</h3>
+              <pre className="whitespace-pre-wrap wrap-anywhere rounded-md border bg-muted p-2 text-xs">{review.view.provider_input}</pre>
+              <details><summary className="cursor-pointer">Response schema sent to Gemini</summary>
+                <pre className="whitespace-pre-wrap wrap-anywhere p-2 text-xs">{JSON.stringify(review.view.response_schema, null, 2)}</pre>
+              </details>
+            </div>
+            <footer className="flex flex-wrap justify-end gap-2 border-t p-4">
+              <Button type="button" variant="ghost" disabled={pending} onClick={() => setReview(null)}>Cancel</Button>
+              <Button type="button" variant="outline" disabled={pending} onClick={() => {
+                setReview(null)
+                void applyRunConfiguration({ execution: { ...activeExecution, mode: "automatic", automatic_policy: "local_only", manual_target: null }, rememberForChat: false })
+              }}>Use local settings</Button>
+              <Button type="button" disabled={pending} onClick={() => { void approveReview() }}>Approve and send</Button>
+            </footer>
+          </Dialog.Popup>
+        </Dialog.Portal>}
+      </Dialog.Root>
       <form onSubmit={answer} className="space-y-2 px-2 pt-2">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <label htmlFor={field} className="text-sm font-medium">Question</label>
@@ -490,7 +592,7 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-medium text-foreground wrap-anywhere">
-                  {executionLabel(activeExecution)}
+                  {executionLabel(activeExecution)} · {scopeLabel}
                 </span>
                 {hasPendingOverride ? (
                   <span className="inline-flex items-center rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
@@ -527,15 +629,15 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
           </div>
         ) : null}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <Button type="submit" className="min-h-11" disabled={!canSend}>{replay ? "Check submission" : durable ? "Send" : "Ask with Ollama"}</Button>
+          <Button ref={sendRef} type="submit" className="min-h-11" disabled={!canSend}>{replay ? "Check submission" : durable ? "Send" : "Ask with Ollama"}</Button>
           {pending ? <p role="status" className="text-sm text-muted-foreground">{durable ? "Saving question…" : "Reading the selected passages…"}</p> : null}
-          {!selected.length ? <p className="text-sm text-muted-foreground">Search for passages and select evidence to ask.</p> : null}
-          {chat && selected.length > 0 && !durable ? <p className="text-sm text-muted-foreground">Select one pasted-text passage to save the answer in this chat.</p> : null}
+          {!chat && !selected.length ? <p className="text-sm text-muted-foreground">Search for passages and select evidence to ask.</p> : null}
         </div>
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       </form>
       {chat ? (
         <WorkspaceConfigureRunModal
+          selectedPassages={selectedPassages}
           open={configureOpen}
           onOpenChange={(nextOpen) => {
             if (!nextOpen) setSaveConfigError(null)
@@ -554,12 +656,12 @@ function WorkspacePassageAnswer({ accountId, notebookId, chat, query, selected, 
           onReloadLatest={() => { void reloadLatestConfig() }}
         />
       ) : null}
-      {chat ? <WorkspaceSavedTurns history={history} onOpen={onOpen} onEvidenceUnavailable={onEvidenceUnavailable} onRestore={(question, restoredSettings) => {
+      {chat ? <WorkspaceSavedTurns history={history} onOpen={onOpen} onEvidenceUnavailable={onEvidenceUnavailable} onRestore={(question, restoredSettings, requestedExecution) => {
         if (draft.text || draft.status === "conflict" || pending) {
           setError("Your current draft is still in the editor. Review it before restoring a previous question.")
           return
         }
-        const restoredExecution = executionFromSavedSettings(restoredSettings)
+        const restoredExecution = requestedExecution ?? executionFromSavedSettings(restoredSettings)
         if (hasPendingOverride && restoredExecution && !executionsEqual(restoredExecution, activeExecution)) {
           setError("Your active next-question run settings differ from that run. Apply or reset them before restoring.")
           return

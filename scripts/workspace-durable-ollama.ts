@@ -263,6 +263,59 @@ try {
   assert.equal(await tab.evaluate(`document.querySelector('mark') === null && !document.body.innerText.includes(${JSON.stringify(quote)})`), true)
   assert.equal(await tab.evaluate(`${field}?.value`), recoveryQuestion)
   console.log("PASS: a withdrawn citation clears the cached answer and existing preview, stays unavailable after reload, and preserves the draft")
+
+  if (process.env.WORKSPACE_BROWSER_GEMINI === "1") {
+    await api(`${base}/text-sources`, { title: "Cloud fixture included", format: "plain", text: "Controlled glacier excerpt." })
+    await api(`${base}/text-sources`, { title: "Cloud fixture excluded", format: "plain", text: "Excluded glacier excerpt." })
+    const cloudChat = await api(`${base}/chats`, { chat_id: crypto.randomUUID(), title: "Review Gemini answer" })
+    const path = `${base}/chats/${cloudChat.chat_id}`
+    const setup = await fetch(`${apiOrigin}/v1/workspace/notebooks${path}/pending-settings`, {
+      method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ expected_revision: 0, execution: {
+        mode: "manual", manual_target: { provider: "gemini", model: "gemini-3.5-flash-lite" },
+      } }),
+    })
+    assert.equal(setup.status, 200)
+    await tab.go(`/?notebook=${notebook.notebook_id}&chat=${cloudChat.chat_id}`)
+    await tab.visible("Review Gemini answer")
+    await tab.click("Configure Run")
+    await tab.evaluate(`document.querySelector('[role=dialog] details').open = true`)
+    await tab.evaluate(`(() => {
+      const select = document.querySelector('[role=dialog] select')
+      select.value = 'specific_sources'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+    await tab.type('[role=dialog] input[type=search]', "included")
+    await tab.evaluate(`document.querySelector('[role=dialog] fieldset input[type=checkbox]').click()`)
+    await tab.type('[role=dialog] input[type=search]', "excluded")
+    await tab.visible("1 selected across all sources")
+    await tab.click("Apply")
+    await until("scope applies", () => tab.evaluate(`!document.querySelector("[role=dialog]")`))
+    await tab.type(editor, "Summarize glacier evidence.")
+    await tab.click("Send")
+    try {
+      await tab.visible("Review Gemini disclosure")
+    } catch (error) {
+      console.error(await tab.evaluate(`({
+        alerts: [...document.querySelectorAll('[role=alert]')].map(element => element.textContent),
+        recent: performance.getEntriesByType('resource').filter(entry => entry.name.includes('/chats/'))
+          .slice(-8).map(entry => [new URL(entry.name).pathname.split('/').at(-1), entry.responseStatus]),
+      })`))
+      throw error
+    }
+    await tab.visible("Controlled glacier excerpt.")
+    assert.equal(await tab.evaluate(`document.querySelector('[role=dialog]').innerText.includes('Excluded glacier excerpt.')`), false)
+    assert.equal((await api(`${path}/turns`)).turns.length, 0)
+    await tab.click("Cancel")
+    await until("focus returns to Send", () => tab.evaluate(`document.activeElement?.textContent === 'Send'`))
+    await tab.click("Send")
+    await tab.click("Approve and send")
+    await tab.visible("Reviewed browser answer.")
+    const cloudTurn = (await api(`${path}/turns`)).turns[0]
+    assert.equal(cloudTurn.run.execution.attempts[0].provider, "gemini")
+    assert.equal(cloudTurn.run.evidence_items.length, 1)
+    console.log("PASS: source filters preserve hidden selection, Gemini preview is exact, Cancel preserves focus, and explicit approval saves a controlled answer")
+  }
 } finally {
   release.resolve()
   releaseStopped.resolve()

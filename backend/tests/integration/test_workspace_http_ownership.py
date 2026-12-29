@@ -296,7 +296,9 @@ async def test_chat_submission_saves_a_queued_turn_and_clears_its_draft(
         "block_id": section["blocks"][0]["block_id"],
     }
 
-    wrong_block = WorkspaceTurnSubmit.model_validate(body).passage.model_dump(mode="json")
+    passage = WorkspaceTurnSubmit.model_validate(body).passage
+    assert passage is not None
+    wrong_block = passage.model_dump(mode="json")
     wrong_block["block_id"] = str(uuid4())
     for payload, status, code in (
         (
@@ -957,7 +959,7 @@ async def test_chat_worker_surfaces_fail_closed_outcomes_without_replaying(
     assert (outcome["status"], outcome["failure"]) == (status, failure)
     assert outcome["answer"] is None and outcome["evidence"] is None
     if scenario == "missing":
-        assert outcome["execution"] == {"claims": 0, "possible_dispatch_at": None}
+        assert outcome["execution"] == {"claims": 0, "possible_dispatch_at": None, "attempts": []}
         assert outcome["revision"] == accepted.json()["run"]["revision"] + 1
     assert "Private transport diagnostics" not in reopened.text
     assert dispatches == int(
@@ -1212,7 +1214,7 @@ async def test_pre_dispatch_crashes_can_reclaim_a_run_only_a_bounded_number_of_t
         await engine.dispose()
     reopened = (await client.get(run_path, headers=_DURABLE_OWNER)).json()["run"]
     assert (reopened["status"], reopened["failure"]) == ("failed", "recovery_exhausted")
-    assert reopened["execution"] == {"claims": 3, "possible_dispatch_at": None}
+    assert reopened["execution"] == {"claims": 3, "possible_dispatch_at": None, "attempts": []}
 
 
 @pytest.mark.asyncio

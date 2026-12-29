@@ -637,6 +637,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/gemini-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review Workspace Gemini */
+        post: operations["review_workspace_gemini_v1_workspace_notebooks__notebook_id__chats__chat_id__gemini_review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/pending-settings": {
         parameters: {
             query?: never;
@@ -2995,6 +3012,7 @@ export interface components {
             execution: components["schemas"]["WorkspaceRunExecutionConfig"];
             /** Expected Revision */
             expected_revision: number;
+            pending_passages?: components["schemas"]["WorkspacePendingPassages"] | null;
         };
         /** WorkspaceChatSummary */
         WorkspaceChatSummary: {
@@ -3121,6 +3139,82 @@ export interface components {
             /** Start Ms */
             start_ms: number;
         };
+        /** WorkspaceGeminiDisclosure */
+        WorkspaceGeminiDisclosure: {
+            account_limits: components["schemas"]["QuotaLimits"];
+            /** Estimated Usd */
+            estimated_usd: string;
+            /** Input Token Estimate */
+            input_token_estimate: number;
+            /** Model */
+            model: string;
+            /** Output Token Limit */
+            output_token_limit: number;
+            /**
+             * Pricing Effective
+             * Format: date
+             */
+            pricing_effective: string;
+            /**
+             * Pricing Url
+             * @default https://aistudio.google.com/docs/pricing
+             */
+            pricing_url: string;
+            /** Processing And Retention */
+            processing_and_retention: string;
+            project_limits: components["schemas"]["QuotaLimits"];
+            /**
+             * Recipient
+             * @default Google Gemini Developer API (generativelanguage.googleapis.com)
+             */
+            recipient: string;
+            /**
+             * Terms Effective
+             * Format: date
+             */
+            terms_effective: string;
+            /**
+             * Terms Url
+             * @default https://aistudio.google.com/docs/terms
+             */
+            terms_url: string;
+            /**
+             * Tier
+             * @default paid
+             * @constant
+             */
+            tier: "paid";
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "manual" | "local_unavailable_before_dispatch";
+        };
+        /** WorkspaceGeminiReview */
+        WorkspaceGeminiReview: {
+            disclosure: components["schemas"]["WorkspaceGeminiDisclosure"];
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            prepared: components["schemas"]["WorkspacePreparedInputView"];
+            /** Provider Input */
+            provider_input: string;
+            /** Response Schema */
+            response_schema: {
+                [key: string]: unknown;
+            };
+        };
+        /** WorkspaceGeminiReviewRequest */
+        WorkspaceGeminiReviewRequest: {
+            /** Draft Revision */
+            draft_revision: number;
+            /** Pending Settings Revision */
+            pending_settings_revision: number;
+            /** Question */
+            question: string;
+        };
         /** WorkspaceLocalRunSettings */
         WorkspaceLocalRunSettings: {
             /**
@@ -3129,6 +3223,8 @@ export interface components {
              * @enum {string}
              */
             automatic_policy: "local_only" | "local_with_cloud_fallback";
+            /** Cloud Model */
+            cloud_model?: string | null;
             /**
              * Execution Mode
              * @default automatic
@@ -3146,9 +3242,9 @@ export interface components {
             /**
              * Provider
              * @default ollama
-             * @constant
+             * @enum {string}
              */
-            provider: "ollama";
+            provider: "ollama" | "gemini";
             /** Required Revision */
             required_revision: string | null;
         };
@@ -3231,6 +3327,12 @@ export interface components {
              */
             version_id: string;
         };
+        /** WorkspacePendingPassages */
+        WorkspacePendingPassages: {
+            /** Expected Pending Revision */
+            expected_pending_revision: number;
+            scope: components["schemas"]["WorkspaceSourceScopeConfig"];
+        };
         /** WorkspacePendingRunSettings */
         WorkspacePendingRunSettings: {
             execution?: components["schemas"]["WorkspaceRunExecutionConfig"] | null;
@@ -3243,12 +3345,179 @@ export interface components {
             /** Expected Revision */
             expected_revision: number;
         };
+        /** WorkspacePreparedAnchorChoice */
+        WorkspacePreparedAnchorChoice: {
+            /** Anchor Id */
+            anchor_id: string;
+            /** End Ms */
+            end_ms: number;
+            /**
+             * Match Kind
+             * @enum {string}
+             */
+            match_kind: "literal" | "semantic";
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /** Source Title */
+            source_title: string;
+            /** Start Ms */
+            start_ms: number;
+            /** Text */
+            text: string;
+        };
+        /** WorkspacePreparedCueLineage */
+        WorkspacePreparedCueLineage: {
+            /** Cue Id */
+            cue_id: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "caption" | "asr";
+            /** Track Id */
+            track_id?: string | null;
+            /** Transcription Run Id */
+            transcription_run_id?: string | null;
+        };
+        /** WorkspacePreparedInputView */
+        WorkspacePreparedInputView: {
+            /**
+             * Availability Status
+             * @default current
+             * @enum {string}
+             */
+            availability_status: "current" | "stale";
+            /**
+             * Chat Id
+             * Format: uuid
+             */
+            chat_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Evidence Sha256 */
+            evidence_sha256: string;
+            execution: components["schemas"]["WorkspaceRunExecutionConfig"];
+            /**
+             * Notebook Id
+             * Format: uuid
+             */
+            notebook_id: string;
+            /** Passages */
+            passages: components["schemas"]["WorkspacePreparedPassage"][];
+            /**
+             * Prepared Input Id
+             * Format: uuid
+             */
+            prepared_input_id: string;
+            /** Question */
+            question: string;
+            /** Question Sha256 */
+            question_sha256: string;
+            selected_anchor?: components["schemas"]["WorkspacePreparedAnchorChoice"] | null;
+            /** Source Versions */
+            source_versions: components["schemas"]["WorkspacePreparedSourceVersion"][];
+            /** Stale Reason */
+            stale_reason?: string | null;
+        };
+        /** WorkspacePreparedPassage */
+        WorkspacePreparedPassage: {
+            /**
+             * Cues
+             * @default []
+             */
+            cues: components["schemas"]["WorkspacePreparedCueLineage"][];
+            /** End Char */
+            end_char?: number | null;
+            /** End Ms */
+            end_ms?: number | null;
+            /** Evidence Id */
+            evidence_id: string;
+            /** Excerpt */
+            excerpt: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "video" | "text" | "document" | "page_ocr";
+            /** Page Number */
+            page_number?: number | null;
+            /** Passage Sha256 */
+            passage_sha256: string;
+            /** Reference */
+            reference: string;
+            /** Section Number */
+            section_number?: number | null;
+            /** Source */
+            source?: components["schemas"]["WorkspaceTextSource"] | components["schemas"]["WorkspaceDocumentSource"] | null;
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /** Start Char */
+            start_char?: number | null;
+            /** Start Ms */
+            start_ms?: number | null;
+            /** Title */
+            title: string;
+            /** Version Id */
+            version_id: string;
+        };
+        /** WorkspacePreparedSourceVersion */
+        WorkspacePreparedSourceVersion: {
+            /** Content Sha256 */
+            content_sha256: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "video" | "text" | "document";
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /** Title */
+            title: string;
+            /** Version Id */
+            version_id: string;
+        };
         /** WorkspacePromptDraft */
         WorkspacePromptDraft: {
             /** Revision */
             revision: number;
             /** Text */
             text: string;
+        };
+        /** WorkspaceRunAttempt */
+        WorkspaceRunAttempt: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Model */
+            model: string;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "ollama" | "gemini";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "unavailable" | "possible_dispatch" | "completed" | "failed" | "uncertain";
+            /** Usage */
+            usage?: {
+                [key: string]: number;
+            } | null;
         };
         /** WorkspaceRunCandidateOption */
         WorkspaceRunCandidateOption: {
@@ -3332,9 +3601,15 @@ export interface components {
              * @enum {string}
              */
             mode: "automatic" | "manual";
+            source_scope?: components["schemas"]["WorkspaceSourceScopeConfig"];
         };
         /** WorkspaceRunExecutionView */
         WorkspaceRunExecutionView: {
+            /**
+             * Attempts
+             * @default []
+             */
+            attempts: components["schemas"]["WorkspaceRunAttempt"][];
             /** Claims */
             claims: number;
             /** Possible Dispatch At */
@@ -3357,18 +3632,38 @@ export interface components {
             effective_reason?: string | null;
             /** Effective Reason Code */
             effective_reason_code?: string | null;
+            /** Effective Source Reason */
+            effective_source_reason?: string | null;
+            /** Effective Source Reason Code */
+            effective_source_reason_code?: string | null;
+            /**
+             * Effective Source Scope Status
+             * @default ready
+             * @enum {string}
+             */
+            effective_source_scope_status: "ready" | "unavailable";
             /**
              * Effective Status
              * @enum {string}
              */
             effective_status: "ready" | "unavailable" | "incompatible" | "policy_excluded";
             effective_target?: components["schemas"]["WorkspaceRunTarget"] | null;
+            /**
+             * Eligible Source Count
+             * @default 0
+             */
+            eligible_source_count: number;
             /** Evidence Summary */
             evidence_summary: string;
             /** Has Pending Override */
             has_pending_override: boolean;
             pending_settings: components["schemas"]["WorkspacePendingRunSettings"];
             preferences: components["schemas"]["WorkspaceChatPreferences"];
+            /**
+             * Source Candidates
+             * @default []
+             */
+            source_candidates: components["schemas"]["WorkspaceRunSourceCandidate"][];
         };
         /** WorkspaceRunRetry */
         WorkspaceRunRetry: {
@@ -3377,6 +3672,31 @@ export interface components {
              * Format: uuid
              */
             submission_key: string;
+        };
+        /** WorkspaceRunSourceCandidate */
+        WorkspaceRunSourceCandidate: {
+            /** Eligible */
+            eligible: boolean;
+            /** Ineligible Reason */
+            ineligible_reason?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "video" | "text" | "document";
+            /** Passage Count */
+            passage_count: number;
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /** Subtitle */
+            subtitle?: string | null;
+            /** Title */
+            title: string;
+            /** Version Id */
+            version_id: string;
         };
         /** WorkspaceRunTarget */
         WorkspaceRunTarget: {
@@ -3394,11 +3714,19 @@ export interface components {
         WorkspaceRunView: {
             answer: components["schemas"]["WorkspaceAnswerDraft"] | null;
             evidence: components["schemas"]["WorkspaceRunEvidence"] | null;
+            /**
+             * Evidence Items
+             * @default []
+             */
+            evidence_items: components["schemas"]["WorkspacePreparedPassage"][];
             execution: components["schemas"]["WorkspaceRunExecutionView"];
             /** Failure */
-            failure: ("access_changed" | "evidence_unavailable" | "model_unavailable" | "answer_unverified" | "dispatch_unknown" | "recovery_exhausted") | null;
+            failure: ("access_changed" | "evidence_unavailable" | "model_unavailable" | "answer_unverified" | "dispatch_unknown" | "recovery_exhausted" | "cloud_review_required" | "cloud_quota_unavailable" | "provider_rejected") | null;
             /** Model Revision At Dispatch */
             model_revision_at_dispatch: string | null;
+            /** Prepared Input Id */
+            prepared_input_id?: string | null;
+            requested_execution?: components["schemas"]["WorkspaceRunExecutionConfig"] | null;
             /** Retry Of Run Id */
             retry_of_run_id: string | null;
             /** Revision */
@@ -3415,6 +3743,12 @@ export interface components {
              */
             status: "queued" | "preparing" | "running" | "completed" | "stopped" | "failed" | "uncertain";
         };
+        /** WorkspaceScopedSearchQuery */
+        WorkspaceScopedSearchQuery: {
+            /** Query */
+            query: string;
+            source_scope?: components["schemas"]["WorkspaceSourceScopeConfig"] | null;
+        };
         /** WorkspaceSearchCue */
         WorkspaceSearchCue: {
             /** Cue Id */
@@ -3424,11 +3758,6 @@ export interface components {
             track_id: string | null;
             /** Transcription Run Id */
             transcription_run_id: string | null;
-        };
-        /** WorkspaceSearchQuery */
-        WorkspaceSearchQuery: {
-            /** Query */
-            query: string;
         };
         /** WorkspaceSearchResponse */
         WorkspaceSearchResponse: {
@@ -3442,6 +3771,25 @@ export interface components {
             profile: "postgres-keywords-v1";
             /** Query Ms */
             query_ms: number;
+        };
+        /** WorkspaceSelectedPassage */
+        WorkspaceSelectedPassage: {
+            /** Evidence Id */
+            evidence_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "video" | "text" | "document" | "page_ocr";
+            /** Section Number */
+            section_number?: number | null;
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /** Version Id */
+            version_id: string;
         };
         /** WorkspaceSemanticBatchResponse */
         WorkspaceSemanticBatchResponse: {
@@ -3536,6 +3884,40 @@ export interface components {
             next_after: string | null;
             /** Sources */
             sources: components["schemas"]["WorkspaceVideoSourceResponse"][];
+        };
+        /** WorkspaceSourceScopeConfig */
+        WorkspaceSourceScopeConfig: {
+            /**
+             * Mode
+             * @default all_eligible
+             * @enum {string}
+             */
+            mode: "all_eligible" | "specific_sources" | "selected_passages";
+            /**
+             * Passages
+             * @default []
+             */
+            passages: components["schemas"]["WorkspaceSelectedPassage"][];
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["WorkspaceSourceScopeTarget"][];
+        };
+        /** WorkspaceSourceScopeTarget */
+        WorkspaceSourceScopeTarget: {
+            /** Expected Version Id */
+            expected_version_id?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "video" | "text" | "document";
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
         };
         /** WorkspaceStatusResponse */
         WorkspaceStatusResponse: {
@@ -3661,11 +4043,15 @@ export interface components {
             /** Draft Revision */
             draft_revision: number;
             execution?: components["schemas"]["WorkspaceRunExecutionConfig"] | null;
-            passage: components["schemas"]["WorkspacePassagePin"];
+            passage?: components["schemas"]["WorkspacePassagePin"] | null;
             /** Pending Settings Revision */
             pending_settings_revision?: number | null;
+            /** Prepared Input Id */
+            prepared_input_id?: string | null;
             /** Question */
             question: string;
+            /** Selected Anchor Id */
+            selected_anchor_id?: string | null;
             /**
              * Submission Key
              * Format: uuid
@@ -3679,7 +4065,9 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            passage: components["schemas"]["WorkspacePassagePin"];
+            passage?: components["schemas"]["WorkspacePassagePin"] | null;
+            /** Prepared Input Id */
+            prepared_input_id?: string | null;
             /** Question */
             question: string;
             run: components["schemas"]["WorkspaceRunView"];
@@ -5917,6 +6305,87 @@ export interface operations {
             };
         };
     };
+    review_workspace_gemini_v1_workspace_notebooks__notebook_id__chats__chat_id__gemini_review_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+                notebook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceGeminiReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceGeminiReview"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     save_pending_settings_v1_workspace_notebooks__notebook_id__chats__chat_id__pending_settings_put: {
         parameters: {
             query?: never;
@@ -7002,7 +7471,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WorkspaceSearchQuery"];
+                "application/json": components["schemas"]["WorkspaceScopedSearchQuery"];
             };
         };
         responses: {

@@ -7,6 +7,8 @@ from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from galaxy_frog.domain.workspace_run_options import WorkspaceSourceScopeConfig
+
 _OWNED = """
     owned AS MATERIALIZED (
         SELECT id FROM workspace_notebooks WHERE id = :notebook_id AND owner_id = :owner_id
@@ -136,10 +138,78 @@ WORKSPACE_PASSAGE_INVENTORY = f"""
     """
 
 
+_SCOPED_SECTIONS = _SECTIONS.format(
+    text_filter="""AND s.id = ANY(CAST(:text_ids AS uuid[]))
+                   AND to_tsvector('simple'::regconfig, s.text) @@ (SELECT value FROM terms)""",
+    document_filter="""AND d.id = ANY(CAST(:doc_ids AS uuid[]))
+                       AND jsonb_to_tsvector('simple'::regconfig, d.sections, '["string"]'::jsonb)
+                           @@ (SELECT value FROM terms)""",
+    ocr_filter="""AND d.id = ANY(CAST(:doc_ids AS uuid[]))
+                  AND to_tsvector('simple'::regconfig, p.text) @@ (SELECT value FROM terms)""",
+)
+_SCOPED_VIDEO_PASSAGES = _VIDEO_PASSAGES.format(
+    ranks=", ts_rank_cd(u.search_vector, t.value, 32)",
+    terms="CROSS JOIN terms t",
+    video_filter="AND s.video_id = ANY(CAST(:video_ids AS uuid[])) AND u.search_vector @@ t.value",
+)
+_SCOPED_SEARCH = text(f"""
+    WITH {_OWNED}, terms AS (SELECT plainto_tsquery('simple'::regconfig, :query) AS value),
+    {_SCOPED_SECTIONS}, candidates AS (
+        {_KEYWORD_BLOCK_PASSAGES}
+        UNION ALL
+        {_SCOPED_VIDEO_PASSAGES}
+    ), matches AS MATERIALIZED (
+        SELECT * FROM candidates
+        ORDER BY rank DESC, source_id, section_number, start_char, unit_id LIMIT 20
+    )
+    {WORKSPACE_EVIDENCE_PROJECTION}
+    ORDER BY m.rank DESC, m.source_id, m.section_number, m.start_char, m.unit_id
+    """)
+
+
 async def search_workspace_sources(
-    session: AsyncSession, owner_id: UUID, notebook_id: UUID, query: str
+    session: AsyncSession,
+    owner_id: UUID,
+    notebook_id: UUID,
+    query: str,
+    *,
+    source_scope: WorkspaceSourceScopeConfig | None = None,
 ) -> Sequence[RowMapping]:
+    if source_scope is None or source_scope.mode == "all_eligible":
+        rows = await session.execute(
+            _SEARCH, {"owner_id": owner_id, "notebook_id": notebook_id, "query": query}
+        )
+        return rows.mappings().all()
+
+    text_ids: list[UUID] = []
+    doc_ids: list[UUID] = []
+    video_ids: list[UUID] = []
+    if source_scope.mode == "specific_sources":
+        for target in source_scope.sources:
+            if target.kind == "text":
+                text_ids.append(target.source_id)
+            elif target.kind == "document":
+                doc_ids.append(target.source_id)
+            else:
+                video_ids.append(target.source_id)
+    else:
+        for item in source_scope.passages:
+            if item.kind == "text":
+                text_ids.append(item.source_id)
+            elif item.kind in {"document", "page_ocr"}:
+                doc_ids.append(item.source_id)
+            else:
+                video_ids.append(item.source_id)
+
     rows = await session.execute(
-        _SEARCH, {"owner_id": owner_id, "notebook_id": notebook_id, "query": query}
+        _SCOPED_SEARCH,
+        {
+            "owner_id": owner_id,
+            "notebook_id": notebook_id,
+            "query": query,
+            "text_ids": text_ids,
+            "doc_ids": doc_ids,
+            "video_ids": video_ids,
+        },
     )
     return rows.mappings().all()

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import os
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from hashlib import sha256
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -16,6 +19,7 @@ from galaxy_frog.api.app import create_app
 from galaxy_frog.api.workspace_auth import get_workspace_identity_verifier
 from galaxy_frog.config import Settings
 from galaxy_frog.db.engine import create_database_engine
+from galaxy_frog.db.provider_quota import reserve_quota
 from galaxy_frog.db.workspace import (
     WorkspaceAccountRow,
     WorkspaceNotebookRow,
@@ -37,7 +41,9 @@ from galaxy_frog.domain.generation.workspace_answer import (
     WorkspaceGeneratedDraft,
     WorkspaceModelMetrics,
 )
+from galaxy_frog.domain.providers import QuotaLimits
 from galaxy_frog.domain.workspace import VerifiedWorkspaceIdentity
+from galaxy_frog.domain.workspace_gemini import WorkspaceGeminiReview, WorkspaceGeminiTerms
 from galaxy_frog.domain.workspace_run import (
     WorkspaceLocalRunSettings,
     WorkspacePassagePin,
@@ -57,10 +63,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def _db_settings(*, local_revision: str | None = "sha256:rev1") -> Settings:
-    database_url = os.environ.get(
-        "DATABASE_URL",
-        "postgresql+asyncpg://galaxy_frog:LordKrishna09@127.0.0.1:5432/galaxy_frog_w42_antigravity",
-    )
+    database_url = os.environ["DATABASE_URL"]
     return Settings(
         database_url=SecretStr(database_url),
         workspace_auth_enabled=True,
@@ -250,6 +253,7 @@ async def test_account_defaults_inheritance_preferences_conflicts_and_strict_wor
                 "mode": "automatic",
                 "automatic_policy": "local_only",
                 "manual_target": None,
+                "source_scope": {"mode": "all_eligible", "sources": [], "passages": []},
             }
 
             # Cross-account isolation on all new run-options endpoints.
@@ -654,4 +658,253 @@ async def test_account_defaults_inheritance_preferences_conflicts_and_strict_wor
                 await session.commit()
     finally:
         await _cleanup_accounts(sessions, (owner_a, owner_b))
+        await engine.dispose()
+
+
+@pytest.mark.parametrize("mode", ["manual", "fallback", "uncertain", "stop", "quota"])
+@pytest.mark.asyncio
+async def test_reviewed_gemini_dispatch_and_exact_evidence(mode: str) -> None:
+    now = datetime.now(UTC)
+    project = f"test-{uuid4().hex[:20]}"
+    model = "gemini-3.5-flash-lite"
+    key = "controlled-transport"
+    terms = WorkspaceGeminiTerms(
+        project_id=project,
+        model=model,
+        verified_until=now + timedelta(hours=1),
+        credentials_verified=True,
+        credential_sha256=sha256(key.encode()).hexdigest(),
+        private_content_permitted=True,
+        tier="paid",
+        terms_effective=now.date(),
+        processing_and_retention="Synthetic terms for controlled transport verification.",
+        pricing_effective=now.date(),
+        input_usd_per_million=Decimal("0.50"),
+        output_usd_per_million=Decimal("3"),
+        output_token_limit=512,
+        project_limits=QuotaLimits(
+            requests_per_minute=2, requests_per_day=4, input_tokens_per_minute=30_000
+        ),
+        account_limits=QuotaLimits(
+            requests_per_minute=2, requests_per_day=4, input_tokens_per_minute=30_000
+        ),
+    )
+    settings = _db_settings().model_copy(
+        update={
+            "gemini_generation_model": model,
+            "gemini_api_key": SecretStr(key),
+            "gemini_project_id": project,
+            "workspace_gemini_terms": terms,
+            "workspace_gemini_automatic_fallback": True,
+        }
+    )
+    engine = create_database_engine(settings)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    owner, other = uuid4(), uuid4()
+    auth = {"Authorization": "Bearer a"}
+    wrong_auth = {"Authorization": "Bearer b"}
+    app = create_app(settings)
+    verifier = _FakeVerifier(
+        {
+            "a": VerifiedWorkspaceIdentity(
+                account_id=owner,
+                email="alice@example.com",
+                token_expires_at=now + timedelta(hours=1),
+            ),
+            "b": VerifiedWorkspaceIdentity(
+                account_id=other, email="bob@example.com", token_expires_at=now + timedelta(hours=1)
+            ),
+        }
+    )
+    app.dependency_overrides[get_workspace_identity_verifier] = lambda: verifier
+    local = _FakeAnswerProvider()
+    entered, release = asyncio.Event(), asyncio.Event()
+    requests: list[WorkspaceGeminiReview] = []
+
+    async def gemini(review: WorkspaceGeminiReview) -> tuple[object, dict[str, int]]:
+        requests.append(review)
+        entered.set()
+        if mode == "stop":
+            await release.wait()
+        return {
+            "blocks": [
+                {
+                    "text": "A field observation.",
+                    "citations": [
+                        {"reference": "E1", "quote": "Glacier field records"},
+                    ],
+                }
+            ]
+        }, {"input_tokens": 27, "output_tokens": 16}
+
+    async def uncertain_local(
+        question: str, passages: tuple[WorkspaceAnswerPassage, ...]
+    ) -> WorkspaceGeneratedDraft:
+        raise TimeoutError
+
+    if mode == "uncertain":
+        local.generate_workspace_answer = uncertain_local
+    probe = AsyncMock(return_value={"qwen3:8b": "sha256:rev1"} if mode == "uncertain" else {})
+    worker = WorkspaceChatWorker(settings, sessions, local, probe, gemini=gemini)
+    try:
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://testserver",
+            ) as client,
+        ):
+            for headers in (auth, wrong_auth):
+                assert (
+                    await client.get("/v1/workspace/session", headers=headers)
+                ).status_code == 200
+            root = "/v1/workspace/notebooks"
+            nb = (
+                await client.post(root, headers=auth, json={"title": "Synthetic Evidence"})
+            ).json()["notebook_id"]
+            root += f"/{nb}"
+            chat = str(uuid4())
+            assert (
+                await client.post(
+                    root + "/chats", headers=auth, json={"chat_id": chat, "title": "Synthetic chat"}
+                )
+            ).status_code == 201
+            chat_path = root + f"/chats/{chat}"
+            known = (
+                await client.post(
+                    root + "/text-sources",
+                    headers=auth,
+                    json={
+                        "title": "Authorized",
+                        "text": "Glacier field records show retreat.",
+                        "format": "plain",
+                    },
+                )
+            ).json()
+            await client.post(
+                root + "/text-sources",
+                headers=auth,
+                json={
+                    "title": "Outside scope",
+                    "text": "Glacier field records include excluded material.",
+                    "format": "plain",
+                },
+            )
+            draft = (
+                await client.put(
+                    chat_path + "/draft",
+                    headers=auth,
+                    json={
+                        "text": "Summarize glacier field records.",
+                        "revision": 0,
+                    },
+                )
+            ).json()
+            execution = {
+                "mode": "manual" if mode in {"manual", "stop", "quota"} else "automatic",
+                "manual_target": {"provider": "gemini", "model": model}
+                if mode in {"manual", "stop", "quota"}
+                else None,
+                "automatic_policy": "local_only"
+                if mode in {"manual", "stop", "quota"}
+                else "local_with_cloud_fallback",
+                "source_scope": {
+                    "mode": "selected_passages",
+                    "passages": [
+                        {
+                            "kind": "text",
+                            "source_id": known["source_id"],
+                            "version_id": known["version_id"],
+                            "evidence_id": known["blocks"][0]["block_id"],
+                        }
+                    ],
+                },
+            }
+            config = await client.put(
+                chat_path + "/pending-settings",
+                headers=auth,
+                json={
+                    "execution": execution,
+                    "expected_revision": 0,
+                },
+            )
+            assert config.status_code == 200, config.text
+            review_body = {
+                "question": draft["text"],
+                "draft_revision": draft["revision"],
+                "pending_settings_revision": config.json()["revision"],
+            }
+            assert (
+                await client.post(
+                    chat_path + "/gemini-review", headers=wrong_auth, json=review_body
+                )
+            ).status_code == 404
+            review = await client.post(chat_path + "/gemini-review", headers=auth, json=review_body)
+            assert review.status_code == 200, review.text
+            disclosed = review.json()
+            assert not requests
+            assert "Glacier field records show retreat." in disclosed["provider_input"]
+            assert "excluded material" not in disclosed["provider_input"]
+            intent = {**review_body, "submission_key": str(uuid4()), "execution": execution}
+            assert (
+                await client.post(chat_path + "/turns", headers=auth, json=intent)
+            ).status_code == 409
+            intent["prepared_input_id"] = disclosed["prepared"]["prepared_input_id"]
+            left, right = await asyncio.gather(
+                client.post(chat_path + "/turns", headers=auth, json=intent),
+                client.post(chat_path + "/turns", headers=auth, json=intent),
+            )
+            assert left.status_code == right.status_code == 202, (left.text, right.text)
+            assert left.json()["turn_id"] == right.json()["turn_id"]
+            run_path = chat_path + "/runs/" + left.json()["run"]["run_id"]
+            if mode == "quota":
+                project_group = sha256(f"gemini:{project}".encode()).hexdigest()
+                async with sessions.begin() as session:
+                    for _ in range(terms.project_limits.requests_per_minute):
+                        await reserve_quota(session, project_group, terms.project_limits, 1)
+            if mode == "stop":
+                running = asyncio.create_task(worker.run_once())
+                try:
+                    await asyncio.wait_for(entered.wait(), 5)
+                    assert (await client.post(run_path + "/stop", headers=auth)).json()["run"][
+                        "status"
+                    ] == "stopped"
+                finally:
+                    release.set()
+                    assert await running
+            else:
+                assert await worker.run_once()
+            assert (await client.get(run_path, headers=wrong_auth)).status_code == 404
+            replay = await client.post(chat_path + "/turns", headers=auth, json=intent)
+            assert replay.json()["turn_id"] == left.json()["turn_id"]
+            saved = (await client.get(run_path, headers=auth)).json()["run"]
+            if mode == "quota":
+                assert saved["status"] == "failed" and saved["failure"] == "cloud_quota_unavailable"
+                assert saved["execution"]["possible_dispatch_at"] is None and not requests
+            elif mode == "uncertain":
+                assert saved["status"] == "uncertain"
+                assert not requests
+                assert [item["provider"] for item in saved["execution"]["attempts"]] == ["ollama"]
+            else:
+                assert len(requests) == 1
+                assert requests[0].provider_input == disclosed["provider_input"]
+                assert saved["status"] == ("stopped" if mode == "stop" else "completed")
+                assert saved["execution"]["attempts"][-1]["provider"] == "gemini"
+                if mode == "fallback":
+                    assert saved["execution"]["attempts"][0]["status"] == "unavailable"
+                if mode != "stop":
+                    assert (
+                        saved["evidence_items"][0]["evidence_id"] == known["blocks"][0]["block_id"]
+                    )
+                    async with sessions.begin() as session:
+                        await session.execute(
+                            delete(WorkspaceTextSourceRow).where(
+                                WorkspaceTextSourceRow.id == UUID(known["source_id"])
+                            )
+                        )
+                    withdrawn = (await client.get(run_path, headers=auth)).json()["run"]
+                    assert withdrawn["failure"] == "evidence_unavailable"
+                    assert withdrawn["answer"] is None and not withdrawn["evidence_items"]
+    finally:
+        await _cleanup_accounts(sessions, (owner, other))
         await engine.dispose()

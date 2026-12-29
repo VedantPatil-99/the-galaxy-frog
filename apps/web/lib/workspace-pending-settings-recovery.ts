@@ -30,6 +30,34 @@ function isProvider(value: unknown): value is WorkspaceRunProvider {
   return value === "ollama" || value === "gemini";
 }
 
+function parseScope(value: unknown): WorkspaceRunExecutionConfig["source_scope"] | false {
+  if (value === undefined) return undefined;
+  if (!isObjectRecord(value)) return false;
+  if (value.mode === "all_eligible") return { mode: value.mode, sources: [], passages: [] };
+  if (value.mode === "specific_sources" && Array.isArray(value.sources)
+    && value.sources.length > 0 && value.sources.length <= 200) {
+    const sources = value.sources;
+    if (sources.every(source => isObjectRecord(source)
+      && (source.kind === "text" || source.kind === "document" || source.kind === "video")
+      && typeof source.source_id === "string"
+      && (source.expected_version_id == null || typeof source.expected_version_id === "string"))) {
+      return { mode: value.mode, sources, passages: [] };
+    }
+  }
+  if (value.mode === "selected_passages" && Array.isArray(value.passages)
+    && value.passages.length > 0 && value.passages.length <= 6) {
+    const passages = value.passages;
+    if (passages.every(passage => isObjectRecord(passage)
+      && (passage.kind === "text" || passage.kind === "document" || passage.kind === "page_ocr" || passage.kind === "video")
+      && typeof passage.source_id === "string" && typeof passage.version_id === "string"
+      && typeof passage.evidence_id === "string"
+      && (passage.section_number == null || Number.isInteger(passage.section_number)))) {
+      return { mode: value.mode, passages, sources: [] };
+    }
+  }
+  return false;
+}
+
 export function parseWorkspaceRunExecutionConfig(
   value: unknown,
 ): WorkspaceRunExecutionConfig | null | undefined {
@@ -42,9 +70,13 @@ export function parseWorkspaceRunExecutionConfig(
   ) {
     return undefined;
   }
+  const scope = parseScope(value.source_scope);
+  if (scope === false) return undefined;
+  const source = scope === undefined ? {} : { source_scope: scope };
   if (value.mode === "automatic") {
     if (value.manual_target !== null && value.manual_target !== undefined) return undefined;
     return {
+      ...source,
       mode: "automatic",
       automatic_policy: value.automatic_policy,
       manual_target: null,
@@ -58,6 +90,7 @@ export function parseWorkspaceRunExecutionConfig(
   const rev = value.manual_target.required_revision;
   if (rev !== null && rev !== undefined && typeof rev !== "string") return undefined;
   return {
+    ...source,
     mode: "manual",
     automatic_policy: value.automatic_policy,
     manual_target: {

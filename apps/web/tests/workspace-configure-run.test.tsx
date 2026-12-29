@@ -18,6 +18,9 @@ const READY_OPTIONS: WorkspaceRunOptionsResponse = {
   },
   has_pending_override: false,
   effective_status: "ready",
+  effective_source_scope_status: "ready",
+  eligible_source_count: 1,
+  source_candidates: [],
   effective_reason_code: null,
   effective_reason: null,
   effective_target: {

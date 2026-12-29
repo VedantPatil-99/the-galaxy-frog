@@ -3,7 +3,7 @@
 from typing import Annotated, Literal
 from uuid import UUID, uuid5
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.engine import RowMapping
 
 from galaxy_frog.api.video_schemas import TranscriptEvidenceResponse
@@ -11,6 +11,7 @@ from galaxy_frog.domain.transcripts.models import TranscriptOrigin
 from galaxy_frog.domain.videos.models import VideoSourceKind
 from galaxy_frog.domain.workspace import Notebook, WorkspaceAccount
 from galaxy_frog.domain.workspace_documents import WorkspaceDocumentSource
+from galaxy_frog.domain.workspace_run_options import WorkspaceSourceScopeConfig
 from galaxy_frog.domain.workspace_text import (
     WorkspaceTextBlock,
     WorkspaceTextSource,
@@ -77,6 +78,12 @@ class WorkspaceSearchQuery(BaseModel):
             strip_whitespace=True, min_length=1, max_length=160, pattern=r"^[^\x00]+$"
         ),
     ]
+
+
+class WorkspaceScopedSearchQuery(WorkspaceSearchQuery):
+    model_config = ConfigDict(extra="forbid")
+
+    source_scope: WorkspaceSourceScopeConfig | None = None
 
 
 class WorkspaceSearchCue(BaseModel):

@@ -23,6 +23,10 @@ from galaxy_frog.application.workspace_run_options import (
 )
 from galaxy_frog.config import Settings
 from galaxy_frog.db.workspace_chats import WorkspaceChatRepository
+from galaxy_frog.db.workspace_prepared_inputs import (
+    load_notebook_source_candidates,
+    validate_source_scope_for_save,
+)
 from galaxy_frog.db.workspace_runs import (
     WorkspaceActiveRun,
     WorkspaceRunAuthorizationExpired,
@@ -42,6 +46,17 @@ from galaxy_frog.domain.workspace_chat import (
     WorkspaceDraftConflict,
     WorkspacePromptDraft,
 )
+from galaxy_frog.domain.workspace_gemini import (
+    WorkspaceGeminiReview,
+    WorkspaceGeminiReviewRequest,
+    WorkspaceGeminiUnavailable,
+)
+from galaxy_frog.domain.workspace_prepared_input import (
+    WorkspaceInsufficientEvidenceError,
+    WorkspaceSourceScopeError,
+    WorkspaceTemporalAnchorInvalidError,
+    WorkspaceTemporalScopeError,
+)
 from galaxy_frog.domain.workspace_run import (
     WorkspaceLocalRunSettings,
     WorkspaceRunRetry,
@@ -58,6 +73,7 @@ from galaxy_frog.domain.workspace_run_options import (
     WorkspaceRunOptionsResponse,
     WorkspaceRunSettingsConflict,
     WorkspaceRuntimeExecutionPolicy,
+    WorkspaceSourceScopeConfig,
 )
 from galaxy_frog.domain.workspace_text import WorkspaceTextNotFound
 
@@ -163,8 +179,9 @@ def _runtime_execution_policy(settings: Settings) -> WorkspaceRuntimeExecutionPo
         configured_local_model=settings.generation_model,
         configured_local_revision=settings.generation_model_revision,
         configured_cloud_model=settings.gemini_generation_model,
-        supports_manual_cloud=False,
-        supports_cloud_fallback=False,
+        supports_manual_cloud=settings.verified_workspace_gemini() is not None,
+        supports_cloud_fallback=settings.verified_workspace_gemini() is not None
+        and settings.workspace_gemini_automatic_fallback,
     )
 
 
@@ -183,7 +200,7 @@ async def _probe_local_ollama(
 
 @router.get("/{chat_id}/run-options")
 async def get_run_options(
-    chat_id: UUID, chats: Chats, request: Request
+    chat_id: UUID, chats: Chats, request: Request, identity: Creator
 ) -> WorkspaceRunOptionsResponse:
     chat = await chats.get(chat_id)
     settings = workspace_settings(request)
@@ -198,10 +215,33 @@ async def get_run_options(
         ollama_is_local=is_local,
         installed_ollama_models=installed,
         ollama_probe_error=probe_error,
-        supports_manual_cloud=False,
-        supports_cloud_fallback=False,
+        supports_manual_cloud=settings.verified_workspace_gemini() is not None,
+        supports_cloud_fallback=settings.verified_workspace_gemini() is not None
+        and settings.workspace_gemini_automatic_fallback,
         cloud_credentials_configured=bool(settings.gemini_api_key),
+        source_candidates=await load_notebook_source_candidates(
+            chats.session, identity.account_id, chats.notebook_id, durable_only=True
+        ),
     )
+
+
+async def _validate_durable_scope(
+    chats: Chats, identity: Creator, scope: WorkspaceSourceScopeConfig
+) -> None:
+    if scope.mode == "all_eligible":
+        return
+    if any(item.kind == "video" for item in (*scope.sources, *scope.passages)):
+        raise _turn_conflict(
+            "WORKSPACE_VIDEO_REPLAY_UNAVAILABLE", "Durable video replay is unavailable."
+        )
+    try:
+        await validate_source_scope_for_save(
+            chats.session, identity.account_id, chats.notebook_id, scope
+        )
+    except WorkspaceSourceScopeError as exc:
+        raise ApiError(
+            status_code=exc.status_code, code=exc.code, message=exc.message, retryable=False
+        ) from None
 
 
 @router.put("/{chat_id}/pending-settings", responses={409: {"model": ErrorResponse}})
@@ -210,6 +250,7 @@ async def save_pending_settings(
     body: WorkspacePendingRunSettingsUpdate,
     chats: Chats,
     request: Request,
+    identity: Creator,
 ) -> WorkspacePendingRunSettings:
     settings = workspace_settings(request)
     if body.execution is not None:
@@ -222,6 +263,7 @@ async def save_pending_settings(
             supports_manual_cloud=policy.supports_manual_cloud,
             supports_cloud_fallback=policy.supports_cloud_fallback,
         )
+        await _validate_durable_scope(chats, identity, body.execution.source_scope)
     saved = await chats.save_pending_settings(chat_id, body)
     await chats.session.commit()
     return saved
@@ -233,6 +275,7 @@ async def save_preferences(
     body: WorkspaceChatPreferencesUpdate,
     chats: Chats,
     request: Request,
+    identity: Creator,
 ) -> WorkspaceChat:
     settings = workspace_settings(request)
     policy = _runtime_execution_policy(settings)
@@ -244,6 +287,9 @@ async def save_preferences(
         supports_manual_cloud=policy.supports_manual_cloud,
         supports_cloud_fallback=policy.supports_cloud_fallback,
     )
+    await _validate_durable_scope(chats, identity, body.execution.source_scope)
+    if body.pending_passages is not None:
+        await _validate_durable_scope(chats, identity, body.pending_passages.scope)
     saved = await chats.save_preferences(chat_id, body)
     await chats.session.commit()
     return saved
@@ -286,6 +332,29 @@ async def _authorized_runs(
             "WORKSPACE_RUN_NOT_RETRYABLE",
             "Only a stopped, failed, or uncertain run can be retried.",
         ) from None
+    except WorkspaceGeminiUnavailable:
+        raise _turn_conflict(
+            "WORKSPACE_GEMINI_REVIEW_REQUIRED",
+            "Gemini requires a current review, verified project configuration, and available quota.",
+        ) from None
+    except WorkspaceSourceScopeError as exc:
+        raise ApiError(
+            status_code=exc.status_code, code=exc.code, message=exc.message, retryable=False
+        ) from None
+    except WorkspaceInsufficientEvidenceError as exc:
+        raise ApiError(
+            status_code=422,
+            code="WORKSPACE_INSUFFICIENT_EVIDENCE",
+            message=exc.message,
+            retryable=False,
+        ) from None
+    except (WorkspaceTemporalScopeError, WorkspaceTemporalAnchorInvalidError) as exc:
+        raise ApiError(
+            status_code=422,
+            code="WORKSPACE_TEMPORAL_SCOPE_REQUIRED",
+            message=str(exc),
+            retryable=False,
+        ) from None
     except WorkspaceTextNotFound:
         raise _turn_conflict(
             "WORKSPACE_EVIDENCE_SELECTION_STALE",
@@ -294,6 +363,15 @@ async def _authorized_runs(
 
 
 Runs = Annotated[WorkspaceRunRepository, Depends(_authorized_runs)]
+
+
+@router.post("/{chat_id}/gemini-review", responses={409: {"model": ErrorResponse}})
+async def review_workspace_gemini(
+    chat_id: UUID, body: WorkspaceGeminiReviewRequest, runs: Runs, request: Request
+) -> WorkspaceGeminiReview:
+    review = await runs.prepare_cloud_review(chat_id, body, workspace_settings(request))
+    await runs.session.commit()
+    return review
 
 
 @router.post("/{chat_id}/turns", status_code=202, responses={409: {"model": ErrorResponse}})
@@ -309,6 +387,7 @@ async def submit_workspace_turn(
             required_revision=settings.generation_model_revision,
         ),
         execution_policy=_runtime_execution_policy(settings),
+        cloud_settings=settings,
     )
     await runs.session.commit()
     return turn

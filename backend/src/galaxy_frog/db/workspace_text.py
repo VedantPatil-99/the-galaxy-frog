@@ -38,14 +38,20 @@ class WorkspaceTextSourceRow(Base):
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-def _version(row: WorkspaceTextSourceRow) -> WorkspaceTextVersion:
-    return WorkspaceTextVersion(
+def workspace_text_summary(row: WorkspaceTextSourceRow) -> WorkspaceTextSource:
+    return WorkspaceTextSource(
         source_id=row.id,
         version_id=row.version_id,
         title=row.title,
         format=row.format,
         created_at=row.created_at,
         block_count=len(row.spans),
+    )
+
+
+def _version(row: WorkspaceTextSourceRow) -> WorkspaceTextVersion:
+    return WorkspaceTextVersion(
+        **workspace_text_summary(row).model_dump(),
         text=row.text,
         blocks=tuple(
             WorkspaceTextBlock.from_span(row.version_id, row.text, start, end)

@@ -64,7 +64,7 @@ _SUMMARY = (
 )
 
 
-def _summary(row: WorkspaceDocumentRow) -> WorkspaceDocumentSource:
+def workspace_document_summary(row: WorkspaceDocumentRow) -> WorkspaceDocumentSource:
     return WorkspaceDocumentSource(
         source_id=row.id,
         version_id=row.version_id,
@@ -116,7 +116,7 @@ class WorkspaceDocumentRepository:
                     )
                 )
             ).one()
-        return _summary(row)
+        return workspace_document_summary(row)
 
     async def list_sources(
         self, owner_id: UUID, notebook_id: UUID, *, after: UUID | None, limit: int

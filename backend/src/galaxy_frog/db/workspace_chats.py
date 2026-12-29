@@ -226,11 +226,22 @@ class WorkspaceChatRepository:
         row = await self._get_row(chat_id, lock=True)
         if row.preferences_revision != update_request.expected_revision:
             raise WorkspacePreferenceConflict
+        pending = update_request.pending_passages
+        if (
+            pending is not None
+            and row.pending_settings_revision != pending.expected_pending_revision
+        ):
+            raise WorkspaceRunSettingsConflict
         now = datetime.now(UTC)
         row.preferences = update_request.execution.model_dump(mode="json")
         row.preferences_revision += 1
         row.preferences_updated_at = now
-        if row.pending_settings is not None:
+        if pending is not None:
+            row.pending_settings = update_request.execution.model_copy(
+                update={"source_scope": pending.scope}
+            ).model_dump(mode="json")
+            row.pending_settings_revision += 1
+        elif row.pending_settings is not None:
             row.pending_settings = None
             row.pending_settings_revision += 1
         row.updated_at = now

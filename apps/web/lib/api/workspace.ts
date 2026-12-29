@@ -35,6 +35,7 @@ export type WorkspaceRunCandidateOption = Schema["WorkspaceRunCandidateOption"]
 export type WorkspaceRunOptionsResponse = Schema["WorkspaceRunOptionsResponse"]
 export type WorkspaceOptionAvailability = WorkspaceRunOptionsResponse["effective_status"]
 export type WorkspaceTurn = Schema["WorkspaceTurnView"]
+export type WorkspaceGeminiReview = Schema["WorkspaceGeminiReview"]
 export type WorkspaceTurnIntent = Schema["WorkspaceTurnSubmit"]
 export type WorkspaceSemanticStatus = Schema["WorkspaceSemanticStatus"]
 export type CloudEmbeddingAction = Schema["CloudEmbeddingIndex"] | Schema["CloudEmbeddingSearch"]
@@ -244,17 +245,33 @@ export function createWorkspaceApi(request: WorkspaceRequest, requestImage: Work
       || typeof value.created_at !== "string" || typeof value.sequence !== "number"
       || !Number.isSafeInteger(value.sequence) || value.sequence < 1) return false
     const { passage, run } = value
-    if (!object(passage) || typeof passage.source_id !== "string" || typeof passage.version_id !== "string"
-      || typeof passage.block_id !== "string" || !object(run) || typeof run.run_id !== "string"
+    if (!(typeof value.prepared_input_id === "string"
+      || (object(passage) && typeof passage.source_id === "string"
+        && typeof passage.version_id === "string" && typeof passage.block_id === "string")) || !object(run) || typeof run.run_id !== "string"
       || typeof run.revision !== "number" || !Number.isInteger(run.revision) || run.revision < 0
-      || !object(run.settings) || run.settings.provider !== "ollama" || typeof run.settings.model !== "string"
+      || !object(run.settings) || (run.settings.provider !== "ollama" && run.settings.provider !== "gemini") || typeof run.settings.model !== "string"
       || (run.retry_of_run_id !== null && typeof run.retry_of_run_id !== "string")
       || !object(run.execution) || typeof run.execution.claims !== "number" || !Number.isSafeInteger(run.execution.claims)
       || run.execution.claims < 0 || (run.execution.possible_dispatch_at !== null && typeof run.execution.possible_dispatch_at !== "string")
       || !["queued", "preparing", "running", "completed", "stopped", "failed", "uncertain"].some(status => status === run.status)) return false
     if (run.status !== "completed") return run.answer === null && run.evidence === null
     const { evidence, answer } = run
-    if (!object(evidence) || !textSource(evidence.source) || evidence.source.source_id !== passage.source_id
+    if (typeof value.prepared_input_id === "string") {
+      if (!Array.isArray(run.evidence_items) || !run.evidence_items.length) return false
+      const excerpts = new Map<string, string>()
+      for (const item of run.evidence_items) {
+        if (!object(item) || typeof item.reference !== "string" || typeof item.excerpt !== "string"
+          || typeof item.source_id !== "string" || typeof item.version_id !== "string"
+          || typeof item.title !== "string" || typeof item.evidence_id !== "string") return false
+        excerpts.set(item.reference, item.excerpt)
+      }
+      return object(answer) && Array.isArray(answer.blocks) && answer.blocks.every(block =>
+        object(block) && typeof block.text === "string" && Array.isArray(block.citations)
+        && block.citations.length > 0 && block.citations.every(citation => object(citation)
+          && typeof citation.reference === "string" && typeof citation.quote === "string"
+          && Boolean(citation.quote) && excerpts.get(citation.reference)?.includes(citation.quote)))
+    }
+    if (!object(passage) || !object(evidence) || !textSource(evidence.source) || evidence.source.source_id !== passage.source_id
       || evidence.source.version_id !== passage.version_id || evidence.block_id !== passage.block_id
       || typeof evidence.start_char !== "number" || typeof evidence.end_char !== "number"
       || !Number.isInteger(evidence.start_char) || !Number.isInteger(evidence.end_char)
@@ -265,6 +282,16 @@ export function createWorkspaceApi(request: WorkspaceRequest, requestImage: Work
         && Array.isArray(block.citations) && block.citations.length > 0 && block.citations.every(citation =>
           object(citation) && citation.reference === "E1" && typeof citation.quote === "string"
           && Boolean(citation.quote) && excerpt.includes(citation.quote)))
+  }
+
+  function prepareWorkspaceGemini(
+    notebookId: string, chatId: string, input: Schema["WorkspaceGeminiReviewRequest"], signal: AbortSignal,
+  ) {
+    return request(`${chatPath(notebookId, chatId)}/gemini-review`, (value): value is WorkspaceGeminiReview =>
+      object(value) && object(value.prepared) && typeof value.prepared.prepared_input_id === "string"
+      && typeof value.provider_input === "string" && typeof value.expires_at === "string"
+      && object(value.disclosure) && typeof value.disclosure.model === "string"
+      && object(value.response_schema), { method: "POST", body: JSON.stringify(input), signal })
   }
 
   function submitWorkspaceTurn(notebookId: string, chatId: string, input: WorkspaceTurnIntent, signal: AbortSignal) {
@@ -438,7 +465,7 @@ export function createWorkspaceApi(request: WorkspaceRequest, requestImage: Work
   }
 
   function searchWorkspaceSources(notebookId: string, query: string, signal: AbortSignal) {
-    const input: Schema["WorkspaceSearchQuery"] = { query }
+    const input: Schema["WorkspaceScopedSearchQuery"] = { query }
     return request(`${base}/notebooks/${encodeURIComponent(notebookId)}/search`, (value): value is WorkspaceSearchResult =>
       object(value) && value.profile === "postgres-keywords-v1"
         && typeof value.query_ms === "number" && Number.isFinite(value.query_ms) && value.query_ms >= 0
@@ -519,6 +546,7 @@ export function createWorkspaceApi(request: WorkspaceRequest, requestImage: Work
     getWorkspaceRunOptions,
     saveWorkspacePendingRunSettings,
     saveWorkspaceChatPreferences,
+    prepareWorkspaceGemini,
     submitWorkspaceTurn,
     listWorkspaceTurns,
     getWorkspaceRun,

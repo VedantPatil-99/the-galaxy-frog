@@ -113,3 +113,64 @@ pasted-text passage.
 - `workspace_chats` gains `pending_settings` (`JSONB`, nullable) and `pending_settings_revision` for explicit next-question overrides applied without mutating remembered chat `preferences`.
 - `WorkspaceChat` (`draft` kept strictly unchanged as `{text, revision}`) exposes `preferences` and `pending_settings`. Dedicated endpoints `GET /run-options`, `PUT /pending-settings`, and `PUT /preferences` enforce owner scoping (`404`), policy/capability gating (`409`), and optimistic revision concurrency (`409`).
 - `WorkspaceTurnSubmit` accepts optional `execution` and `pending_settings_revision` (both bound into `fingerprint()`). Submitting a turn clears `pending_settings` (bumping `pending_settings_revision`) while keeping remembered `preferences` and prior runs' `settings` snapshots untouched; idempotent retries of an identical `submission_key` succeed even after `pending_settings_revision` advances.
+
+## W4.2 Scoped evidence and reviewed Gemini
+
+Configure Run can use all eligible sources, selected sources, or exact passages. Pasted
+text, document extraction and completed page OCR are eligible. FastAPI resolves source
+and block identities, freezes up to six excerpts of at most 1,200 characters and stores
+the versions and dependency snapshot in the admission transaction. The worker rechecks
+versions and the exact excerpts before dispatch and publication. History rechecks the
+snapshot and citation inspection fetches the current authorized run before opening the
+original locator. Ordinary pasted-text removal excludes future admission and preserves
+authorized history. Source deletion and access withdrawal clear dependent evidence and
+answers. Durable video execution stays gated.
+
+Remember can update reusable preferences and the pending exact passages in one chat
+transaction. The next accepted question clears pending settings under the existing chat and
+draft revision checks. Earlier one-passage run fingerprints and read models remain valid.
+
+Gemini preparation uses the same local snapshot. A review discloses the exact prompt,
+response schema, recipient, model, trigger, terms, estimate and quota limits. The endpoint
+calls no Gemini API, including for token estimates. It replaces the unaccepted review for
+the chat. Unused reviews expire after five minutes or sooner if the session or verification
+expires. The worker periodically purges expired unaccepted snapshots. Approval is checked
+against saved draft and configuration revisions, exact provider input, the candidate and
+its project policy, and is consumed in the same transaction that inserts the durable run.
+Identical transport replays still resolve to the accepted turn.
+
+Manual Gemini has one exact target. Automatic Gemini requires a separate server opt-in,
+the owner's approved fallback policy and a determination that local Ollama is unavailable
+before any possible dispatch. After a dispatch marker, ambiguity settles as uncertain.
+There is no automatic replay or provider switch. The worker rechecks evidence, approval,
+project configuration and quota before marking a Gemini attempt. PostgreSQL reserves the
+account admission window, account dispatch window and shared project dispatch window
+separately. Ambiguous provider attempts retain their quota reservation for the applicable
+window. Actual reported token usage is stored with the settled attempt when available.
+
+### Rollout
+
+Apply migration `20261213_0032` after `20261213_0031` before starting the matching API,
+worker and web build. Check the migration and backend database role on a copy of the
+workspace schema. The migration adds private prepared inputs, scoped run references and
+attempt history. Its downgrade removes scoped turns, so restore from a backup or use a
+forward fix once scoped runs exist. Keep cloud disabled during rollout and verify the
+owned source, saved citation and Stop journeys before enabling any Gemini route.
+
+`WORKSPACE_GEMINI_TERMS` is optional JSON consumed by both FastAPI and the worker. Populate
+it only after verifying the paid interactive project's credential, private-data eligibility,
+rate card, thinking/output ceiling and project quota. The operator record requires
+`project_id`, `model`, `credential_sha256`, UTC `verified_until`, literal true values for
+`credentials_verified` and `private_content_permitted`, `tier` set to `paid`,
+`terms_effective`, `processing_and_retention`, `pricing_effective`,
+`input_usd_per_million`, `output_usd_per_million`, `output_token_limit`,
+`project_limits` and `account_limits`. Each limits object requires
+`requests_per_minute`, `input_tokens_per_minute` and `requests_per_day`. The attestation
+must match the configured `GEMINI_API_KEY`, `GEMINI_PROJECT_ID` and
+`GEMINI_GENERATION_MODEL`. Renew or remove it when terms, credentials, rates or limits
+change. Set `WORKSPACE_GEMINI_AUTOMATIC_FALLBACK=true` only after separately accepting
+the fallback route. The estimate uses a UTF-8 input bound and configured output ceiling.
+Provider billing and project availability require separate acceptance.
+[Gemini terms](https://aistudio.google.com/docs/terms) ·
+[Gemini pricing](https://aistudio.google.com/docs/pricing) ·
+[Gemini rate limits](https://aistudio.google.com/docs/rate-limits)

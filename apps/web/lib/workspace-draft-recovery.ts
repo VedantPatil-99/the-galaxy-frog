@@ -38,7 +38,8 @@ export function readPendingTurn(accountId: string, notebookId: string, chatId: s
     if (!body || !Number.isFinite(record.expiresAt) || record.expiresAt <= Date.now()
       || !uuid(body.submission_key) || typeof body.question !== "string" || !body.question.trim()
       || body.question.length > 1_000 || !Number.isSafeInteger(body.draft_revision) || body.draft_revision < 0
-      || !uuid(body.passage?.source_id) || !uuid(body.passage?.version_id) || !uuid(body.passage?.block_id)) return null
+      || (body.passage != null && (!uuid(body.passage.source_id) || !uuid(body.passage.version_id) || !uuid(body.passage.block_id)))
+      || (body.prepared_input_id != null && !uuid(body.prepared_input_id))) return null
     const hasExecution = "execution" in body && body.execution !== undefined
     const parsedExecution = hasExecution ? parseWorkspaceRunExecutionConfig(body.execution) : undefined
     if (hasExecution && parsedExecution === undefined) return null
@@ -55,7 +56,8 @@ export function readPendingTurn(accountId: string, notebookId: string, chatId: s
       submission_key: body.submission_key,
       question: body.question,
       draft_revision: body.draft_revision,
-      passage: { source_id: body.passage.source_id, version_id: body.passage.version_id, block_id: body.passage.block_id },
+      ...("passage" in body ? { passage: body.passage } : {}),
+      ...("prepared_input_id" in body ? { prepared_input_id: body.prepared_input_id } : {}),
       ...(hasExecution ? { execution: parsedExecution } : {}),
       ...(hasPendingRevision ? { pending_settings_revision: pendingRevision } : {}),
     }

@@ -5275,6 +5275,16 @@
             "minimum": 0.0,
             "title": "Expected Revision",
             "type": "integer"
+          },
+          "pending_passages": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspacePendingPassages"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -5599,6 +5609,154 @@
         "title": "WorkspaceFrameResponse",
         "type": "object"
       },
+      "WorkspaceGeminiDisclosure": {
+        "additionalProperties": false,
+        "properties": {
+          "account_limits": {
+            "$ref": "#/components/schemas/QuotaLimits"
+          },
+          "estimated_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Estimated Usd",
+            "type": "string"
+          },
+          "input_token_estimate": {
+            "title": "Input Token Estimate",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "output_token_limit": {
+            "title": "Output Token Limit",
+            "type": "integer"
+          },
+          "pricing_effective": {
+            "format": "date",
+            "title": "Pricing Effective",
+            "type": "string"
+          },
+          "pricing_url": {
+            "default": "https://aistudio.google.com/docs/pricing",
+            "title": "Pricing Url",
+            "type": "string"
+          },
+          "processing_and_retention": {
+            "title": "Processing And Retention",
+            "type": "string"
+          },
+          "project_limits": {
+            "$ref": "#/components/schemas/QuotaLimits"
+          },
+          "recipient": {
+            "default": "Google Gemini Developer API (generativelanguage.googleapis.com)",
+            "title": "Recipient",
+            "type": "string"
+          },
+          "terms_effective": {
+            "format": "date",
+            "title": "Terms Effective",
+            "type": "string"
+          },
+          "terms_url": {
+            "default": "https://aistudio.google.com/docs/terms",
+            "title": "Terms Url",
+            "type": "string"
+          },
+          "tier": {
+            "const": "paid",
+            "default": "paid",
+            "title": "Tier",
+            "type": "string"
+          },
+          "trigger": {
+            "enum": [
+              "manual",
+              "local_unavailable_before_dispatch"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "terms_effective",
+          "pricing_effective",
+          "processing_and_retention",
+          "project_limits",
+          "account_limits",
+          "input_token_estimate",
+          "output_token_limit",
+          "estimated_usd",
+          "trigger"
+        ],
+        "title": "WorkspaceGeminiDisclosure",
+        "type": "object"
+      },
+      "WorkspaceGeminiReview": {
+        "properties": {
+          "disclosure": {
+            "$ref": "#/components/schemas/WorkspaceGeminiDisclosure"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "prepared": {
+            "$ref": "#/components/schemas/WorkspacePreparedInputView"
+          },
+          "provider_input": {
+            "title": "Provider Input",
+            "type": "string"
+          },
+          "response_schema": {
+            "additionalProperties": true,
+            "title": "Response Schema",
+            "type": "object"
+          }
+        },
+        "required": [
+          "prepared",
+          "disclosure",
+          "provider_input",
+          "response_schema",
+          "expires_at"
+        ],
+        "title": "WorkspaceGeminiReview",
+        "type": "object"
+      },
+      "WorkspaceGeminiReviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "draft_revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Draft Revision",
+            "type": "integer"
+          },
+          "pending_settings_revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Pending Settings Revision",
+            "type": "integer"
+          },
+          "question": {
+            "maxLength": 1000,
+            "pattern": "^[^\\x00]*$",
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "draft_revision",
+          "pending_settings_revision"
+        ],
+        "title": "WorkspaceGeminiReviewRequest",
+        "type": "object"
+      },
       "WorkspaceLocalRunSettings": {
         "properties": {
           "automatic_policy": {
@@ -5609,6 +5767,17 @@
             ],
             "title": "Automatic Policy",
             "type": "string"
+          },
+          "cloud_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cloud Model"
           },
           "execution_mode": {
             "default": "automatic",
@@ -5630,8 +5799,11 @@
             "type": "string"
           },
           "provider": {
-            "const": "ollama",
             "default": "ollama",
+            "enum": [
+              "ollama",
+              "gemini"
+            ],
             "title": "Provider",
             "type": "string"
           },
@@ -5866,6 +6038,26 @@
         "title": "WorkspacePassagePin",
         "type": "object"
       },
+      "WorkspacePendingPassages": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_pending_revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Expected Pending Revision",
+            "type": "integer"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/WorkspaceSourceScopeConfig"
+          }
+        },
+        "required": [
+          "scope",
+          "expected_pending_revision"
+        ],
+        "title": "WorkspacePendingPassages",
+        "type": "object"
+      },
       "WorkspacePendingRunSettings": {
         "additionalProperties": false,
         "properties": {
@@ -5918,6 +6110,400 @@
         "title": "WorkspacePendingRunSettingsUpdate",
         "type": "object"
       },
+      "WorkspacePreparedAnchorChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "anchor_id": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Anchor Id",
+            "type": "string"
+          },
+          "end_ms": {
+            "minimum": 0.0,
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "match_kind": {
+            "enum": [
+              "literal",
+              "semantic"
+            ],
+            "title": "Match Kind",
+            "type": "string"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "source_title": {
+            "title": "Source Title",
+            "type": "string"
+          },
+          "start_ms": {
+            "minimum": 0.0,
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "anchor_id",
+          "source_id",
+          "source_title",
+          "start_ms",
+          "end_ms",
+          "text",
+          "match_kind"
+        ],
+        "title": "WorkspacePreparedAnchorChoice",
+        "type": "object"
+      },
+      "WorkspacePreparedCueLineage": {
+        "additionalProperties": false,
+        "properties": {
+          "cue_id": {
+            "title": "Cue Id",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "caption",
+              "asr"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "track_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Track Id"
+          },
+          "transcription_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transcription Run Id"
+          }
+        },
+        "required": [
+          "cue_id",
+          "origin"
+        ],
+        "title": "WorkspacePreparedCueLineage",
+        "type": "object"
+      },
+      "WorkspacePreparedInputView": {
+        "additionalProperties": false,
+        "properties": {
+          "availability_status": {
+            "default": "current",
+            "enum": [
+              "current",
+              "stale"
+            ],
+            "title": "Availability Status",
+            "type": "string"
+          },
+          "chat_id": {
+            "format": "uuid",
+            "title": "Chat Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "evidence_sha256": {
+            "title": "Evidence Sha256",
+            "type": "string"
+          },
+          "execution": {
+            "$ref": "#/components/schemas/WorkspaceRunExecutionConfig"
+          },
+          "notebook_id": {
+            "format": "uuid",
+            "title": "Notebook Id",
+            "type": "string"
+          },
+          "passages": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspacePreparedPassage"
+            },
+            "title": "Passages",
+            "type": "array"
+          },
+          "prepared_input_id": {
+            "format": "uuid",
+            "title": "Prepared Input Id",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "question_sha256": {
+            "title": "Question Sha256",
+            "type": "string"
+          },
+          "selected_anchor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspacePreparedAnchorChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_versions": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspacePreparedSourceVersion"
+            },
+            "title": "Source Versions",
+            "type": "array"
+          },
+          "stale_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Reason"
+          }
+        },
+        "required": [
+          "prepared_input_id",
+          "notebook_id",
+          "chat_id",
+          "question",
+          "question_sha256",
+          "execution",
+          "source_versions",
+          "passages",
+          "evidence_sha256",
+          "created_at"
+        ],
+        "title": "WorkspacePreparedInputView",
+        "type": "object"
+      },
+      "WorkspacePreparedPassage": {
+        "additionalProperties": false,
+        "properties": {
+          "cues": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WorkspacePreparedCueLineage"
+            },
+            "title": "Cues",
+            "type": "array"
+          },
+          "end_char": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Char"
+          },
+          "end_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Ms"
+          },
+          "evidence_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "excerpt": {
+            "maxLength": 1200,
+            "minLength": 1,
+            "title": "Excerpt",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "video",
+              "text",
+              "document",
+              "page_ocr"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          },
+          "passage_sha256": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Passage Sha256",
+            "type": "string"
+          },
+          "reference": {
+            "pattern": "^E[1-6]$",
+            "title": "Reference",
+            "type": "string"
+          },
+          "section_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Number"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceTextSource"
+              },
+              {
+                "$ref": "#/components/schemas/WorkspaceDocumentSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "start_char": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Char"
+          },
+          "start_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Ms"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "kind",
+          "source_id",
+          "version_id",
+          "evidence_id",
+          "title",
+          "excerpt",
+          "passage_sha256"
+        ],
+        "title": "WorkspacePreparedPassage",
+        "type": "object"
+      },
+      "WorkspacePreparedSourceVersion": {
+        "additionalProperties": false,
+        "properties": {
+          "content_sha256": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Content Sha256",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "video",
+              "text",
+              "document"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "source_id",
+          "version_id",
+          "title",
+          "content_sha256"
+        ],
+        "title": "WorkspacePreparedSourceVersion",
+        "type": "object"
+      },
       "WorkspacePromptDraft": {
         "additionalProperties": false,
         "properties": {
@@ -5939,6 +6525,60 @@
           "revision"
         ],
         "title": "WorkspacePromptDraft",
+        "type": "object"
+      },
+      "WorkspaceRunAttempt": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "ollama",
+              "gemini"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "unavailable",
+              "possible_dispatch",
+              "completed",
+              "failed",
+              "uncertain"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "status",
+          "at"
+        ],
+        "title": "WorkspaceRunAttempt",
         "type": "object"
       },
       "WorkspaceRunCandidateOption": {
@@ -6124,6 +6764,9 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "source_scope": {
+            "$ref": "#/components/schemas/WorkspaceSourceScopeConfig"
           }
         },
         "title": "WorkspaceRunExecutionConfig",
@@ -6131,6 +6774,14 @@
       },
       "WorkspaceRunExecutionView": {
         "properties": {
+          "attempts": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceRunAttempt"
+            },
+            "title": "Attempts",
+            "type": "array"
+          },
           "claims": {
             "title": "Claims",
             "type": "integer"
@@ -6205,6 +6856,37 @@
             ],
             "title": "Effective Reason Code"
           },
+          "effective_source_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Source Reason"
+          },
+          "effective_source_reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Source Reason Code"
+          },
+          "effective_source_scope_status": {
+            "default": "ready",
+            "enum": [
+              "ready",
+              "unavailable"
+            ],
+            "title": "Effective Source Scope Status",
+            "type": "string"
+          },
           "effective_status": {
             "enum": [
               "ready",
@@ -6225,6 +6907,12 @@
               }
             ]
           },
+          "eligible_source_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Eligible Source Count",
+            "type": "integer"
+          },
           "evidence_summary": {
             "title": "Evidence Summary",
             "type": "string"
@@ -6238,6 +6926,14 @@
           },
           "preferences": {
             "$ref": "#/components/schemas/WorkspaceChatPreferences"
+          },
+          "source_candidates": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceRunSourceCandidate"
+            },
+            "title": "Source Candidates",
+            "type": "array"
           }
         },
         "required": [
@@ -6268,6 +6964,74 @@
           "submission_key"
         ],
         "title": "WorkspaceRunRetry",
+        "type": "object"
+      },
+      "WorkspaceRunSourceCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "eligible": {
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "ineligible_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ineligible Reason"
+          },
+          "kind": {
+            "enum": [
+              "video",
+              "text",
+              "document"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "passage_count": {
+            "minimum": 0.0,
+            "title": "Passage Count",
+            "type": "integer"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "subtitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version_id": {
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "source_id",
+          "title",
+          "version_id",
+          "eligible",
+          "passage_count"
+        ],
+        "title": "WorkspaceRunSourceCandidate",
         "type": "object"
       },
       "WorkspaceRunTarget": {
@@ -6330,6 +7094,14 @@
               }
             ]
           },
+          "evidence_items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WorkspacePreparedPassage"
+            },
+            "title": "Evidence Items",
+            "type": "array"
+          },
           "execution": {
             "$ref": "#/components/schemas/WorkspaceRunExecutionView"
           },
@@ -6342,7 +7114,10 @@
                   "model_unavailable",
                   "answer_unverified",
                   "dispatch_unknown",
-                  "recovery_exhausted"
+                  "recovery_exhausted",
+                  "cloud_review_required",
+                  "cloud_quota_unavailable",
+                  "provider_rejected"
                 ],
                 "type": "string"
               },
@@ -6362,6 +7137,28 @@
               }
             ],
             "title": "Model Revision At Dispatch"
+          },
+          "prepared_input_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepared Input Id"
+          },
+          "requested_execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRunExecutionConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "retry_of_run_id": {
             "anyOf": [
@@ -6416,6 +7213,33 @@
         "title": "WorkspaceRunView",
         "type": "object"
       },
+      "WorkspaceScopedSearchQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "maxLength": 160,
+            "minLength": 1,
+            "pattern": "^[^\\x00]+$",
+            "title": "Query",
+            "type": "string"
+          },
+          "source_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceSourceScopeConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "WorkspaceScopedSearchQuery",
+        "type": "object"
+      },
       "WorkspaceSearchCue": {
         "properties": {
           "cue_id": {
@@ -6456,22 +7280,6 @@
           "transcription_run_id"
         ],
         "title": "WorkspaceSearchCue",
-        "type": "object"
-      },
-      "WorkspaceSearchQuery": {
-        "properties": {
-          "query": {
-            "maxLength": 160,
-            "minLength": 1,
-            "pattern": "^[^\\x00]+$",
-            "title": "Query",
-            "type": "string"
-          }
-        },
-        "required": [
-          "query"
-        ],
-        "title": "WorkspaceSearchQuery",
         "type": "object"
       },
       "WorkspaceSearchResponse": {
@@ -6519,6 +7327,58 @@
           "hits"
         ],
         "title": "WorkspaceSearchResponse",
+        "type": "object"
+      },
+      "WorkspaceSelectedPassage": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "video",
+              "text",
+              "document",
+              "page_ocr"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "section_number": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Number"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "version_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "source_id",
+          "evidence_id",
+          "version_id"
+        ],
+        "title": "WorkspaceSelectedPassage",
         "type": "object"
       },
       "WorkspaceSemanticBatchResponse": {
@@ -6863,6 +7723,79 @@
         "title": "WorkspaceSourceListResponse",
         "type": "object"
       },
+      "WorkspaceSourceScopeConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "default": "all_eligible",
+            "enum": [
+              "all_eligible",
+              "specific_sources",
+              "selected_passages"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "passages": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceSelectedPassage"
+            },
+            "maxItems": 6,
+            "title": "Passages",
+            "type": "array"
+          },
+          "sources": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceSourceScopeTarget"
+            },
+            "maxItems": 200,
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "title": "WorkspaceSourceScopeConfig",
+        "type": "object"
+      },
+      "WorkspaceSourceScopeTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_version_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version Id"
+          },
+          "kind": {
+            "enum": [
+              "video",
+              "text",
+              "document"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "source_id"
+        ],
+        "title": "WorkspaceSourceScopeTarget",
+        "type": "object"
+      },
       "WorkspaceStatusResponse": {
         "properties": {
           "authentication_configured": {
@@ -7141,7 +8074,14 @@
             ]
           },
           "passage": {
-            "$ref": "#/components/schemas/WorkspacePassagePin"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspacePassagePin"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pending_settings_revision": {
             "anyOf": [
@@ -7156,11 +8096,35 @@
             ],
             "title": "Pending Settings Revision"
           },
+          "prepared_input_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepared Input Id"
+          },
           "question": {
             "maxLength": 1000,
             "pattern": "^[^\\x00]*$",
             "title": "Question",
             "type": "string"
+          },
+          "selected_anchor_id": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Anchor Id"
           },
           "submission_key": {
             "format": "uuid",
@@ -7171,8 +8135,7 @@
         "required": [
           "submission_key",
           "question",
-          "draft_revision",
-          "passage"
+          "draft_revision"
         ],
         "title": "WorkspaceTurnSubmit",
         "type": "object"
@@ -7185,7 +8148,26 @@
             "type": "string"
           },
           "passage": {
-            "$ref": "#/components/schemas/WorkspacePassagePin"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspacePassagePin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prepared_input_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepared Input Id"
           },
           "question": {
             "title": "Question",
@@ -7208,7 +8190,6 @@
           "turn_id",
           "sequence",
           "question",
-          "passage",
           "created_at",
           "run"
         ],
@@ -10385,6 +11366,124 @@
         ]
       }
     },
+    "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/gemini-review": {
+      "post": {
+        "operationId": "review_workspace_gemini_v1_workspace_notebooks__notebook_id__chats__chat_id__gemini_review_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "notebook_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Notebook Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceGeminiReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceGeminiReview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "WorkspaceBearer": []
+          }
+        ],
+        "summary": "Review Workspace Gemini",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
     "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/pending-settings": {
       "put": {
         "operationId": "save_pending_settings_v1_workspace_notebooks__notebook_id__chats__chat_id__pending_settings_put",
@@ -12086,7 +13185,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/WorkspaceSearchQuery"
+                "$ref": "#/components/schemas/WorkspaceScopedSearchQuery"
               }
             }
           },
