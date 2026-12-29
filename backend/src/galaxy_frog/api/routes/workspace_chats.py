@@ -1,5 +1,6 @@
 """Owner-checked chat library and draft endpoints."""
 
+import asyncio
 from collections.abc import AsyncGenerator
 from typing import Annotated
 from uuid import UUID
@@ -11,6 +12,16 @@ from galaxy_frog.api.errors import ApiError
 from galaxy_frog.api.routes.workspace import Creator, Repository, notebook_not_found
 from galaxy_frog.api.schemas import ErrorResponse
 from galaxy_frog.api.workspace_auth import prevent_workspace_caching, workspace_settings
+from galaxy_frog.application.provider_registry import (
+    OllamaProbeError,
+    inspect_ollama_models,
+    local_ollama_origin,
+)
+from galaxy_frog.application.workspace_run_options import (
+    evaluate_workspace_run_options,
+    validate_execution_for_save,
+)
+from galaxy_frog.config import Settings
 from galaxy_frog.db.workspace_chats import WorkspaceChatRepository
 from galaxy_frog.db.workspace_runs import (
     WorkspaceActiveRun,
@@ -37,6 +48,16 @@ from galaxy_frog.domain.workspace_run import (
     WorkspaceTurnsPage,
     WorkspaceTurnSubmit,
     WorkspaceTurnView,
+)
+from galaxy_frog.domain.workspace_run_options import (
+    WorkspaceChatPreferencesUpdate,
+    WorkspacePendingRunSettings,
+    WorkspacePendingRunSettingsUpdate,
+    WorkspacePreferenceConflict,
+    WorkspaceRunConfigurationError,
+    WorkspaceRunOptionsResponse,
+    WorkspaceRunSettingsConflict,
+    WorkspaceRuntimeExecutionPolicy,
 )
 from galaxy_frog.domain.workspace_text import WorkspaceTextNotFound
 
@@ -76,6 +97,18 @@ async def _authorized_chats(
             message="The requested run is unavailable.",
             retryable=False,
         ) from None
+    except WorkspacePreferenceConflict:
+        raise _turn_conflict(
+            "WORKSPACE_PREFERENCE_CONFLICT",
+            "Remembered chat preferences changed in another tab or device. Review the saved preferences before replacing them.",
+        ) from None
+    except WorkspaceRunSettingsConflict:
+        raise _turn_conflict(
+            "WORKSPACE_RUN_SETTINGS_CONFLICT",
+            "Pending run settings changed in another tab or device. Review the active settings before continuing.",
+        ) from None
+    except WorkspaceRunConfigurationError as exc:
+        raise _turn_conflict(exc.code, exc.message) from None
 
 
 Chats = Annotated[WorkspaceChatRepository, Depends(_authorized_chats)]
@@ -121,6 +154,97 @@ async def save_draft(
             message="This draft changed in another tab or device. Review the saved version before replacing it.",
             retryable=False,
         ) from None
+    await chats.session.commit()
+    return saved
+
+
+def _runtime_execution_policy(settings: Settings) -> WorkspaceRuntimeExecutionPolicy:
+    return WorkspaceRuntimeExecutionPolicy(
+        configured_local_model=settings.generation_model,
+        configured_local_revision=settings.generation_model_revision,
+        configured_cloud_model=settings.gemini_generation_model,
+        supports_manual_cloud=False,
+        supports_cloud_fallback=False,
+    )
+
+
+async def _probe_local_ollama(
+    settings: Settings,
+) -> tuple[bool, dict[str, str] | None, str | None]:
+    if not local_ollama_origin(settings.ollama_base_url):
+        return False, None, None
+    try:
+        async with asyncio.timeout(5):
+            installed = await inspect_ollama_models(settings.ollama_base_url)
+    except (TimeoutError, OSError, OllamaProbeError) as exc:
+        return True, None, str(exc) or "Local Ollama service is unreachable."
+    return True, installed, None
+
+
+@router.get("/{chat_id}/run-options")
+async def get_run_options(
+    chat_id: UUID, chats: Chats, request: Request
+) -> WorkspaceRunOptionsResponse:
+    chat = await chats.get(chat_id)
+    settings = workspace_settings(request)
+    is_local, installed, probe_error = await _probe_local_ollama(settings)
+    return evaluate_workspace_run_options(
+        chat_id=chat_id,
+        preferences=chat.preferences,
+        pending_settings=chat.pending_settings,
+        configured_local_model=settings.generation_model,
+        configured_local_revision=settings.generation_model_revision,
+        configured_cloud_model=settings.gemini_generation_model,
+        ollama_is_local=is_local,
+        installed_ollama_models=installed,
+        ollama_probe_error=probe_error,
+        supports_manual_cloud=False,
+        supports_cloud_fallback=False,
+        cloud_credentials_configured=bool(settings.gemini_api_key),
+    )
+
+
+@router.put("/{chat_id}/pending-settings", responses={409: {"model": ErrorResponse}})
+async def save_pending_settings(
+    chat_id: UUID,
+    body: WorkspacePendingRunSettingsUpdate,
+    chats: Chats,
+    request: Request,
+) -> WorkspacePendingRunSettings:
+    settings = workspace_settings(request)
+    if body.execution is not None:
+        policy = _runtime_execution_policy(settings)
+        validate_execution_for_save(
+            body.execution,
+            configured_local_model=policy.configured_local_model,
+            configured_local_revision=policy.configured_local_revision,
+            configured_cloud_model=policy.configured_cloud_model,
+            supports_manual_cloud=policy.supports_manual_cloud,
+            supports_cloud_fallback=policy.supports_cloud_fallback,
+        )
+    saved = await chats.save_pending_settings(chat_id, body)
+    await chats.session.commit()
+    return saved
+
+
+@router.put("/{chat_id}/preferences", responses={409: {"model": ErrorResponse}})
+async def save_preferences(
+    chat_id: UUID,
+    body: WorkspaceChatPreferencesUpdate,
+    chats: Chats,
+    request: Request,
+) -> WorkspaceChat:
+    settings = workspace_settings(request)
+    policy = _runtime_execution_policy(settings)
+    validate_execution_for_save(
+        body.execution,
+        configured_local_model=policy.configured_local_model,
+        configured_local_revision=policy.configured_local_revision,
+        configured_cloud_model=policy.configured_cloud_model,
+        supports_manual_cloud=policy.supports_manual_cloud,
+        supports_cloud_fallback=policy.supports_cloud_fallback,
+    )
+    saved = await chats.save_preferences(chat_id, body)
     await chats.session.commit()
     return saved
 
@@ -184,6 +308,7 @@ async def submit_workspace_turn(
             model=settings.generation_model,
             required_revision=settings.generation_model_revision,
         ),
+        execution_policy=_runtime_execution_policy(settings),
     )
     await runs.session.commit()
     return turn

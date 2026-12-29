@@ -1,4 +1,5 @@
 import type { WorkspaceTurnIntent } from "@/lib/api/workspace"
+import { parseWorkspaceRunExecutionConfig } from "@/lib/workspace-pending-settings-recovery"
 
 export type DraftRecovery = { text: string; revision: number | null }
 type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">
@@ -38,9 +39,25 @@ export function readPendingTurn(accountId: string, notebookId: string, chatId: s
       || !uuid(body.submission_key) || typeof body.question !== "string" || !body.question.trim()
       || body.question.length > 1_000 || !Number.isSafeInteger(body.draft_revision) || body.draft_revision < 0
       || !uuid(body.passage?.source_id) || !uuid(body.passage?.version_id) || !uuid(body.passage?.block_id)) return null
+    const hasExecution = "execution" in body && body.execution !== undefined
+    const parsedExecution = hasExecution ? parseWorkspaceRunExecutionConfig(body.execution) : undefined
+    if (hasExecution && parsedExecution === undefined) return null
+    const hasPendingRevision = "pending_settings_revision" in body && body.pending_settings_revision !== undefined
+    const pendingRevision = body.pending_settings_revision
+    if (
+      hasPendingRevision
+      && pendingRevision !== null
+      && (typeof pendingRevision !== "number" || !Number.isSafeInteger(pendingRevision) || pendingRevision < 0)
+    ) {
+      return null
+    }
     return {
-      submission_key: body.submission_key, question: body.question, draft_revision: body.draft_revision,
+      submission_key: body.submission_key,
+      question: body.question,
+      draft_revision: body.draft_revision,
       passage: { source_id: body.passage.source_id, version_id: body.passage.version_id, block_id: body.passage.block_id },
+      ...(hasExecution ? { execution: parsedExecution } : {}),
+      ...(hasPendingRevision ? { pending_settings_revision: pendingRevision } : {}),
     }
   } catch {
     return null

@@ -42,9 +42,13 @@ class PricingSource(BaseModel):
         return datetime.now(UTC).date() - self.verified_at > timedelta(days=30)
 
 
-async def probe_ollama_models(base_url: str) -> dict[str, str]:
+class OllamaProbeError(Exception):
+    """Raised when inspecting local Ollama tags fails."""
+
+
+async def inspect_ollama_models(base_url: str) -> dict[str, str]:
     if not local_ollama_origin(base_url):
-        return {}
+        raise OllamaProbeError("Local Ollama origin must resolve to loopback.")
     try:
         async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
             async with client.stream("GET", f"{base_url.rstrip('/')}/api/tags") as response:
@@ -53,7 +57,7 @@ async def probe_ollama_models(base_url: str) -> dict[str, str]:
                 async for chunk in response.aiter_bytes():
                     payload.extend(chunk)
                     if len(payload) > 262_144:
-                        return {}
+                        raise OllamaProbeError("Local Ollama model catalog exceeded size limit.")
                 response_data = json.loads(payload)
             return {
                 model: digest
@@ -66,7 +70,14 @@ async def probe_ollama_models(base_url: str) -> dict[str, str]:
                 and not item.get("remote_host")
                 and not model.endswith((":cloud", "-cloud"))
             }
-    except httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError:
+    except (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise OllamaProbeError("Local Ollama service is unreachable.") from exc
+
+
+async def probe_ollama_models(base_url: str) -> dict[str, str]:
+    try:
+        return await inspect_ollama_models(base_url)
+    except OllamaProbeError:
         return {}
 
 

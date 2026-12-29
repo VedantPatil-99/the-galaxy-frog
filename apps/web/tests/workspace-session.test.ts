@@ -66,7 +66,7 @@ test("a durable send posts only the pinned intent and reads it back through the 
   const intent = { question: "What moves?", submission_key: "attempt", draft_revision: 1, passage }
   const turn: WorkspaceTurn = { turn_id: "turn", sequence: 1, question: intent.question, created_at: "2026-11-23T00:00:00Z", passage,
     run: { run_id: "run", status: "queued", revision: 0, failure: null, evidence: null, answer: null,
-      settings: { model: "qwen3:4b", provider: "ollama", policy: "local-pasted-text-v1", required_revision: null },
+      settings: { model: "qwen3:4b", provider: "ollama", policy: "local-pasted-text-v1", required_revision: null, execution_mode: "automatic", automatic_policy: "local_only" },
       model_revision_at_dispatch: null, retry_of_run_id: null,
       execution: { claims: 0, possible_dispatch_at: null } } }
   const session = createWorkspaceSession(first, "legacy", () => {}, () => "legacy", async (path, init) => {
@@ -87,7 +87,7 @@ test("reconnect, Stop and explicit retry use the account-bound run endpoints", a
     passage: { source_id: "source", version_id: "version", block_id: "block" }, run: {
       run_id: "run", status: "stopped", revision: 2, failure: null, evidence: null, answer: null,
       retry_of_run_id: null, execution: { claims: 1, possible_dispatch_at: "2026-11-24T00:00:01Z" },
-      settings: { provider: "ollama", policy: "local-pasted-text-v1", model: "qwen3:4b", required_revision: null },
+      settings: { provider: "ollama", policy: "local-pasted-text-v1", model: "qwen3:4b", required_revision: null, execution_mode: "automatic", automatic_policy: "local_only" },
       model_revision_at_dispatch: "fixture",
     } }
   const linked: WorkspaceTurn = { ...stopped, turn_id: "next-turn", sequence: 2, run: {

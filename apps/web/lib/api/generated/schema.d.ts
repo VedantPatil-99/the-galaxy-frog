@@ -637,6 +637,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/pending-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Pending Settings */
+        put: operations["save_pending_settings_v1_workspace_notebooks__notebook_id__chats__chat_id__pending_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Preferences */
+        put: operations["save_preferences_v1_workspace_notebooks__notebook_id__chats__chat_id__preferences_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/run-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run Options */
+        get: operations["get_run_options_v1_workspace_notebooks__notebook_id__chats__chat_id__run_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspace/notebooks/{notebook_id}/chats/{chat_id}/runs/{run_id}": {
         parameters: {
             query?: never;
@@ -2858,6 +2909,29 @@ export interface components {
             /** Validation Ms */
             validation_ms: number;
         };
+        /** WorkspaceAutomaticPolicyOption */
+        WorkspaceAutomaticPolicyOption: {
+            /** Candidate Order */
+            candidate_order: ("ollama" | "gemini")[];
+            /** Description */
+            description: string;
+            /** Label */
+            label: string;
+            /**
+             * Policy
+             * @enum {string}
+             */
+            policy: "local_only" | "local_with_cloud_fallback";
+            /** Reason */
+            reason?: string | null;
+            /** Reason Code */
+            reason_code?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "unavailable" | "incompatible" | "policy_excluded";
+        };
         /** WorkspaceChat */
         WorkspaceChat: {
             /**
@@ -2873,6 +2947,8 @@ export interface components {
             draft: components["schemas"]["WorkspacePromptDraft"];
             /** Has Draft */
             has_draft: boolean;
+            pending_settings: components["schemas"]["WorkspacePendingRunSettings"];
+            preferences: components["schemas"]["WorkspaceChatPreferences"];
             /** Title */
             title: string;
             /**
@@ -2902,6 +2978,23 @@ export interface components {
         WorkspaceChatName: {
             /** Title */
             title: string;
+        };
+        /** WorkspaceChatPreferences */
+        WorkspaceChatPreferences: {
+            execution: components["schemas"]["WorkspaceRunExecutionConfig"];
+            /** Revision */
+            revision: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** WorkspaceChatPreferencesUpdate */
+        WorkspaceChatPreferencesUpdate: {
+            execution: components["schemas"]["WorkspaceRunExecutionConfig"];
+            /** Expected Revision */
+            expected_revision: number;
         };
         /** WorkspaceChatSummary */
         WorkspaceChatSummary: {
@@ -3030,6 +3123,18 @@ export interface components {
         };
         /** WorkspaceLocalRunSettings */
         WorkspaceLocalRunSettings: {
+            /**
+             * Automatic Policy
+             * @default local_only
+             * @enum {string}
+             */
+            automatic_policy: "local_only" | "local_with_cloud_fallback";
+            /**
+             * Execution Mode
+             * @default automatic
+             * @enum {string}
+             */
+            execution_mode: "automatic" | "manual";
             /** Model */
             model: string;
             /**
@@ -3126,12 +3231,76 @@ export interface components {
              */
             version_id: string;
         };
+        /** WorkspacePendingRunSettings */
+        WorkspacePendingRunSettings: {
+            execution?: components["schemas"]["WorkspaceRunExecutionConfig"] | null;
+            /** Revision */
+            revision: number;
+        };
+        /** WorkspacePendingRunSettingsUpdate */
+        WorkspacePendingRunSettingsUpdate: {
+            execution?: components["schemas"]["WorkspaceRunExecutionConfig"] | null;
+            /** Expected Revision */
+            expected_revision: number;
+        };
         /** WorkspacePromptDraft */
         WorkspacePromptDraft: {
             /** Revision */
             revision: number;
             /** Text */
             text: string;
+        };
+        /** WorkspaceRunCandidateOption */
+        WorkspaceRunCandidateOption: {
+            /** Available Under Automatic */
+            available_under_automatic: boolean;
+            /** Available Under Manual */
+            available_under_manual: boolean;
+            /** Installed Revision */
+            installed_revision?: string | null;
+            /** Label */
+            label: string;
+            /** Model */
+            model: string;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "ollama" | "gemini";
+            /** Reason */
+            reason?: string | null;
+            /** Reason Code */
+            reason_code?: string | null;
+            /** Required Revision */
+            required_revision?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "unavailable" | "incompatible" | "policy_excluded";
+        };
+        /** WorkspaceRunCapabilities */
+        WorkspaceRunCapabilities: {
+            /**
+             * Supports Cloud Fallback
+             * @default false
+             */
+            supports_cloud_fallback: boolean;
+            /**
+             * Supports Manual Cloud
+             * @default false
+             */
+            supports_manual_cloud: boolean;
+            /**
+             * Supports Response Options
+             * @default false
+             */
+            supports_response_options: boolean;
+            /**
+             * Unsupported Notice
+             * @default Response style and retrieval depth are controlled by server policy.
+             */
+            unsupported_notice: string;
         };
         /** WorkspaceRunEvidence */
         WorkspaceRunEvidence: {
@@ -3148,12 +3317,58 @@ export interface components {
             /** Start Char */
             start_char: number;
         };
+        /** WorkspaceRunExecutionConfig */
+        WorkspaceRunExecutionConfig: {
+            /**
+             * Automatic Policy
+             * @default local_only
+             * @enum {string}
+             */
+            automatic_policy: "local_only" | "local_with_cloud_fallback";
+            manual_target?: components["schemas"]["WorkspaceRunTarget"] | null;
+            /**
+             * Mode
+             * @default automatic
+             * @enum {string}
+             */
+            mode: "automatic" | "manual";
+        };
         /** WorkspaceRunExecutionView */
         WorkspaceRunExecutionView: {
             /** Claims */
             claims: number;
             /** Possible Dispatch At */
             possible_dispatch_at: string | null;
+        };
+        /** WorkspaceRunOptionsResponse */
+        WorkspaceRunOptionsResponse: {
+            /** Automatic Policies */
+            automatic_policies: components["schemas"]["WorkspaceAutomaticPolicyOption"][];
+            /** Candidates */
+            candidates: components["schemas"]["WorkspaceRunCandidateOption"][];
+            capabilities: components["schemas"]["WorkspaceRunCapabilities"];
+            /**
+             * Chat Id
+             * Format: uuid
+             */
+            chat_id: string;
+            effective_execution: components["schemas"]["WorkspaceRunExecutionConfig"];
+            /** Effective Reason */
+            effective_reason?: string | null;
+            /** Effective Reason Code */
+            effective_reason_code?: string | null;
+            /**
+             * Effective Status
+             * @enum {string}
+             */
+            effective_status: "ready" | "unavailable" | "incompatible" | "policy_excluded";
+            effective_target?: components["schemas"]["WorkspaceRunTarget"] | null;
+            /** Evidence Summary */
+            evidence_summary: string;
+            /** Has Pending Override */
+            has_pending_override: boolean;
+            pending_settings: components["schemas"]["WorkspacePendingRunSettings"];
+            preferences: components["schemas"]["WorkspaceChatPreferences"];
         };
         /** WorkspaceRunRetry */
         WorkspaceRunRetry: {
@@ -3162,6 +3377,18 @@ export interface components {
              * Format: uuid
              */
             submission_key: string;
+        };
+        /** WorkspaceRunTarget */
+        WorkspaceRunTarget: {
+            /** Model */
+            model: string;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "ollama" | "gemini";
+            /** Required Revision */
+            required_revision?: string | null;
         };
         /** WorkspaceRunView */
         WorkspaceRunView: {
@@ -3433,7 +3660,10 @@ export interface components {
         WorkspaceTurnSubmit: {
             /** Draft Revision */
             draft_revision: number;
+            execution?: components["schemas"]["WorkspaceRunExecutionConfig"] | null;
             passage: components["schemas"]["WorkspacePassagePin"];
+            /** Pending Settings Revision */
+            pending_settings_revision?: number | null;
             /** Question */
             question: string;
             /**
@@ -5660,6 +5890,236 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    save_pending_settings_v1_workspace_notebooks__notebook_id__chats__chat_id__pending_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+                notebook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspacePendingRunSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspacePendingRunSettings"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    save_preferences_v1_workspace_notebooks__notebook_id__chats__chat_id__preferences_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+                notebook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceChatPreferencesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceChat"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_run_options_v1_workspace_notebooks__notebook_id__chats__chat_id__run_options_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+                notebook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceRunOptionsResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

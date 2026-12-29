@@ -29,7 +29,20 @@ const accountOf = (request: Request) => [a, b].find(id => request.headers.get("a
 const notebook = (id: string, owner: string, title: string) => ({
   notebook_id: id, owner_id: owner, title, created_at: createdAt, updated_at: createdAt,
 })
-const chat = { chat_id: chatId, title: "Owner A private chat", draft: { text: "", revision: 0 }, has_draft: false, created_at: createdAt, updated_at: createdAt }
+const chat = {
+  chat_id: chatId,
+  title: "Owner A private chat",
+  draft: { text: "", revision: 0 },
+  preferences: {
+    execution: { mode: "automatic", automatic_policy: "local_only", manual_target: null },
+    revision: 0,
+    updated_at: createdAt,
+  },
+  pending_settings: { execution: null, revision: 0 },
+  has_draft: false,
+  created_at: createdAt,
+  updated_at: createdAt,
+}
 const lateCreate = Promise.withResolvers<void>()
 const createStarted = Promise.withResolvers<void>()
 const refreshStarted = Promise.withResolvers<void>()
@@ -100,10 +113,56 @@ const fixture = Bun.serve({
     if (path.endsWith("/sources") || path.endsWith("/text-sources")) return Response.json({ sources: [], next_after: null })
     if (path.endsWith("/documents")) return Response.json({ sources: owner === a ? [source] : [], next_after: null })
     if (path.endsWith("/chats")) {
-      const { draft: _draft, ...summary } = chat
+      const { draft: _draft, preferences: _prefs, pending_settings: _pending, ...summary } = chat
       return Response.json({ chats: owner === a ? [summary] : [], next_after: null })
     }
     if (path.endsWith("/turns")) return Response.json({ turns: [], next_before: null })
+    if (path.endsWith("/run-options")) {
+      return Response.json({
+        chat_id: chatId,
+        effective_execution: chat.preferences.execution,
+        has_pending_override: false,
+        effective_status: "ready",
+        effective_reason_code: null,
+        effective_reason: null,
+        effective_target: { provider: "ollama", model: "qwen3:4b", required_revision: null },
+        preferences: chat.preferences,
+        pending_settings: chat.pending_settings,
+        capabilities: {
+          supports_response_options: false,
+          supports_manual_cloud: false,
+          supports_cloud_fallback: false,
+          unsupported_notice: "Response style and retrieval depth are controlled by server policy.",
+        },
+        automatic_policies: [
+          {
+            policy: "local_only",
+            label: "Local only",
+            description: "Run answers exclusively in local Ollama. Cloud providers are excluded.",
+            status: "ready",
+            reason_code: null,
+            reason: null,
+            candidate_order: ["ollama"],
+          },
+        ],
+        candidates: [
+          {
+            provider: "ollama",
+            label: "Ollama · qwen3:4b",
+            model: "qwen3:4b",
+            required_revision: null,
+            installed_revision: "fixture",
+            status: "ready",
+            reason_code: null,
+            reason: null,
+            available_under_automatic: true,
+            available_under_manual: true,
+          },
+        ],
+        evidence_summary: "Answers stay grounded in the pinned passage.",
+      })
+    }
+    if (path.endsWith("/pending-settings")) return reply("DATABASE_UNAVAILABLE", 503)
     if (path.endsWith(`/chats/${chatId}`)) return Response.json(chat)
     if (path.endsWith("/draft")) return reply("DATABASE_UNAVAILABLE", 503)
     if (path.endsWith("/sections/1")) {
@@ -169,6 +228,16 @@ try {
   await first.visible("Owner A private chat")
   await first.type(composer, draftText)
   await until("A's local draft was edited", () => first.evaluate(`${draft} === ${JSON.stringify(draftText)}`))
+  // Also store a browser pending-settings recovery override under Account A while offline
+  await first.click("Configure Run")
+  await until("A Configure Run dialog", () => first.evaluate(`Boolean(document.querySelector('[role="dialog"]'))`))
+  await first.evaluate(`document.querySelector('[role="dialog"] input[value="manual"]').click()`)
+  await first.command("Network.enable")
+  const conn = { latency: 0, downloadThroughput: -1, uploadThroughput: -1 }
+  await first.command("Network.emulateNetworkConditions", { ...conn, offline: true })
+  await first.click("Apply")
+  await until("A pending override set locally offline", () => first.evaluate(`!document.querySelector('[role="dialog"]') && document.body.innerText.includes('Manual · Ollama · qwen3:4b')`))
+  await first.command("Network.emulateNetworkConditions", { ...conn, offline: false })
   await first.evaluate(`(() => {
     const verified = history.state
     const { galaxyFrogAccount, ...legacy } = verified
@@ -241,6 +310,7 @@ try {
   await first.visible("Sign in to your workspace")
   await second.go("/auth/callback?code=account-a")
   await first.visible("Owner A private chat")
+  await until("A's pending settings override also stays isolated and recovers for A", () => first.evaluate(`document.body.innerText.includes('Manual · Ollama · qwen3:4b')`))
   await until("A's draft is recovered only after signing back into A", () => first.evaluate(`${draft} === ${JSON.stringify(draftText)}`))
   await first.command("Page.reload")
   await until("A's draft survives refresh", () => first.evaluate(`${draft} === ${JSON.stringify(draftText)}`))

@@ -381,7 +381,7 @@ export function WorkspaceSavedTurns({ history, onOpen, onEvidenceUnavailable, on
   history: ReturnType<typeof useWorkspaceTurns>
   onOpen: (hit: WorkspaceSearchHit, origin?: CitationInspectOrigin) => void
   onEvidenceUnavailable: (source: WorkspaceTextSource) => void
-  onRestore: (question: string) => void
+  onRestore: (question: string, settings?: WorkspaceTurn["run"]["settings"]) => void
   initialOpenSources?: string[]
 }) {
   const [openSources, setOpenSources] = useState<Record<string, boolean>>(() => Object.fromEntries(
@@ -421,9 +421,15 @@ export function WorkspaceSavedTurns({ history, onOpen, onEvidenceUnavailable, on
         const sourcesOpen = Boolean(openSources[turn.turn_id])
         const sourcesButtonId = `sources-btn-${turn.turn_id}`
         const sourcesPanelId = `sources-panel-${turn.turn_id}`
+        const modeLabel = run.settings.execution_mode === "manual"
+          ? `Manual · ${run.settings.model}`
+          : run.settings.automatic_policy === "local_with_cloud_fallback"
+            ? `Automatic (local with fallback) · ${run.settings.model}`
+            : `Automatic (local only) · ${run.settings.model}`
         return <li key={turn.turn_id} data-turn-id={turn.turn_id} className="space-y-2 border-s-2 border-border ps-3">
           <p className="text-sm font-medium whitespace-pre-wrap wrap-anywhere">{turn.question}</p>
           <p id={`run-status-${run.run_id}`} tabIndex={-1} role={latest?.turn_id === turn.turn_id ? "status" : undefined} className="text-sm text-muted-foreground wrap-anywhere">{status}</p>
+          <p className="text-xs text-muted-foreground wrap-anywhere">Execution: {modeLabel}</p>
           {run.status === "stopped" && run.execution.possible_dispatch_at && <p className="text-sm text-muted-foreground">Ollama may already have received this question.</p>}
           {active(turn) && <Button type="button" variant="outline" className="min-h-11" aria-disabled={history.acting || history.offline} onClick={async event => {
             if (history.acting || history.offline) return
@@ -451,7 +457,7 @@ export function WorkspaceSavedTurns({ history, onOpen, onEvidenceUnavailable, on
               <span className="text-xs text-muted-foreground tabular-nums">({withdrawn ? "unavailable" : citations.length})</span>
               <span className="sr-only"> for answer {turn.sequence}: {turn.question}</span>
             </Button>}
-            {recoverable && <Button type="button" variant="ghost" className="min-h-11" onClick={() => onRestore(turn.question)}>Restore question</Button>}
+            {recoverable && <Button type="button" variant="ghost" className="min-h-11" onClick={() => onRestore(turn.question, run.settings)}>Restore question</Button>}
             {recoverable && !retried && run.failure !== "evidence_unavailable" && <Button type="button" variant="outline" className="min-h-11" disabled={history.acting || history.active || history.offline} onClick={() => { void history.act("retry", turn) }}>Retry run</Button>}
           </div>}
           {hasSourcesAction && sourcesOpen && <div id={sourcesPanelId} className="space-y-1.5 pt-1">

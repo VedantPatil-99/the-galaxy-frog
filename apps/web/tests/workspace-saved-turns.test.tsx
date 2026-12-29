@@ -46,6 +46,8 @@ function makeTurn(overrides: Partial<WorkspaceTurn["run"]> = {}, turnOverrides: 
         policy: "local-pasted-text-v1",
         model: "qwen3:4b",
         required_revision: null,
+        execution_mode: "automatic",
+        automatic_policy: "local_only",
       },
       model_revision_at_dispatch: "fixture",
       evidence: {

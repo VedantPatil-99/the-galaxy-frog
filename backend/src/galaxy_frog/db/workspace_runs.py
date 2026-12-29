@@ -21,6 +21,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
+from galaxy_frog.application.workspace_run_options import validate_execution_for_save
 from galaxy_frog.db.models import Base
 from galaxy_frog.db.workspace import WorkspaceNotebookRow
 from galaxy_frog.db.workspace_chats import WorkspaceChatRow
@@ -47,6 +48,11 @@ from galaxy_frog.domain.workspace_run import (
     WorkspaceTurnsPage,
     WorkspaceTurnSubmit,
     WorkspaceTurnView,
+)
+from galaxy_frog.domain.workspace_run_options import (
+    WorkspaceRunExecutionConfig,
+    WorkspaceRunSettingsConflict,
+    WorkspaceRuntimeExecutionPolicy,
 )
 from galaxy_frog.domain.workspace_text import WorkspaceTextNotFound, WorkspaceTextSource
 
@@ -265,6 +271,7 @@ class WorkspaceRunRepository:
         settings: WorkspaceLocalRunSettings,
         *,
         retry_source: tuple[UUID, str] | None = None,
+        execution_policy: WorkspaceRuntimeExecutionPolicy | None = None,
     ) -> WorkspaceTurnView:
         chat = await self._chat(chat_id, lock=True)
         turn = WorkspaceChatTurnRow
@@ -289,10 +296,49 @@ class WorkspaceRunRepository:
             return await self._view(previous[0], previous[1])
         if analyze_query(body.question).kind == QueryKind.TEMPORAL:
             raise WorkspaceTemporalQuestion
-        if retry_source is None and (
-            chat.draft_revision != body.draft_revision or chat.draft_text != body.question
-        ):
-            raise WorkspaceDraftConflict
+        resolved_settings = settings
+        if retry_source is None:
+            if chat.draft_revision != body.draft_revision or chat.draft_text != body.question:
+                raise WorkspaceDraftConflict
+            if (
+                body.pending_settings_revision is not None
+                and chat.pending_settings_revision != body.pending_settings_revision
+            ):
+                raise WorkspaceRunSettingsConflict
+            if execution_policy is not None:
+                pending_execution = (
+                    None
+                    if chat.pending_settings is None
+                    else WorkspaceRunExecutionConfig.model_validate(chat.pending_settings)
+                )
+                pref_execution = WorkspaceRunExecutionConfig.model_validate(chat.preferences)
+                effective_execution = body.execution or pending_execution or pref_execution
+                validate_execution_for_save(
+                    effective_execution,
+                    configured_local_model=execution_policy.configured_local_model,
+                    configured_local_revision=execution_policy.configured_local_revision,
+                    configured_cloud_model=execution_policy.configured_cloud_model,
+                    supports_manual_cloud=execution_policy.supports_manual_cloud,
+                    supports_cloud_fallback=execution_policy.supports_cloud_fallback,
+                )
+                if effective_execution.mode == "manual":
+                    assert effective_execution.manual_target is not None
+                    target = effective_execution.manual_target
+                    resolved_settings = WorkspaceLocalRunSettings(
+                        model=target.model,
+                        required_revision=(
+                            target.required_revision or execution_policy.configured_local_revision
+                        ),
+                        execution_mode="manual",
+                        automatic_policy=effective_execution.automatic_policy,
+                    )
+                else:
+                    resolved_settings = WorkspaceLocalRunSettings(
+                        model=execution_policy.configured_local_model,
+                        required_revision=execution_policy.configured_local_revision,
+                        execution_mode="automatic",
+                        automatic_policy=effective_execution.automatic_policy,
+                    )
         if (
             await self.session.scalar(
                 select(run.id).where(run.chat_id == chat_id, run.status.in_(ACTIVE_RUN_STATUSES))
@@ -336,7 +382,7 @@ class WorkspaceRunRepository:
             owner_id=self.identity.account_id,
             creator_email=self.identity.email.casefold(),
             authorization_expires_at=min(now + AUTHORIZATION_LIFETIME, expiry),
-            settings=settings.model_dump(mode="json"),
+            settings=resolved_settings.model_dump(mode="json"),
             status="queued",
             revision=0,
             claim_count=0,
@@ -348,6 +394,9 @@ class WorkspaceRunRepository:
         if retry_source is None:
             chat.draft_text = ""
             chat.draft_revision += 1
+            if chat.pending_settings is not None:
+                chat.pending_settings = None
+                chat.pending_settings_revision += 1
         chat.updated_at = now
         await self.session.flush()
         return await self._view(accepted, queued)
