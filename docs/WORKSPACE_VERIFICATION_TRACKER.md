@@ -22,3 +22,15 @@ Keep open checks here until they pass. When a check passes, record the date, set
 - [ ] Before enabling Gemini, verify the paid project’s terms, credentials, prices, and limits. With separate authorization, use synthetic evidence to confirm actual dispatch, usage, and billing. Simulated Gemini is sufficient for manual UI checks.
 
 Durable video replay stays disabled. [Local verification already completed](WORKSPACE_MEASUREMENTS.md#w42-scoped-evidence-and-reviewed-gemini)
+
+### Launch the manual browser fixture
+
+From the W4.2 worktree in Git Bash, start local PostgreSQL and set `DATABASE_URL` to a disposable loopback database. Use its local credentials and database name. Apply the migrations, build the web app, and start the fixture.
+
+```bash
+bun run db:migrate
+bun run build
+bun scripts/workspace-durable-ollama.ts --manual
+```
+
+The fixture opens a separate Chrome window, signs in with a synthetic account, and loads a drafted question with simulated Gemini selected. Open **Configure Run** to check the picker or click **Send** to open the review. Choose **Cancel** to check focus return. Choose **Approve and send** to save a simulated answer and check its citation. Press Ctrl+C in Git Bash when finished.

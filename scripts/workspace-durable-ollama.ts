@@ -9,6 +9,7 @@ if (!process.env.DATABASE_URL || !["localhost", "127.0.0.1", "[::1]"].includes(n
   throw new Error("Set DATABASE_URL to a migrated disposable loopback PostgreSQL database.")
 }
 
+const manual = process.argv.includes("--manual")
 const root = join(import.meta.dir, "..")
 const account = crypto.randomUUID()
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url")
@@ -72,7 +73,8 @@ const python = process.platform === "win32"
 const backend = Bun.spawn([
   python, "-m", "uvicorn", "tests.workspace_browser_app:app", "--port", String(apiPort), "--no-access-log",
 ], { cwd: join(root, "backend"), env: { ...process.env, WORKSPACE_BROWSER_ACCOUNT: account,
-  WORKSPACE_BROWSER_TOKEN: token, WORKSPACE_BROWSER_OLLAMA: provider.url.origin }, stdout: "inherit", stderr: "inherit" })
+  WORKSPACE_BROWSER_TOKEN: token, WORKSPACE_BROWSER_OLLAMA: provider.url.origin,
+  ...(manual ? { WORKSPACE_BROWSER_GEMINI: "1", WORKSPACE_BROWSER_MANUAL: "1" } : {}), }, stdout: "inherit", stderr: "inherit" })
 const web = Bun.spawn([process.execPath, "--preload", join(import.meta.dir, "workspace-auth-fixture.ts"),
   "node_modules/next/dist/bin/next", "start", "-p", String(webPort), "-H", "127.0.0.1"], {
   cwd: join(root, "apps", "web"), env: { ...process.env, FASTAPI_BASE_URL: apiOrigin,
@@ -80,7 +82,7 @@ const web = Bun.spawn([process.execPath, "--preload", join(import.meta.dir, "wor
     SUPABASE_URL: "https://workspace-fixture.test", SUPABASE_PUBLISHABLE_KEY: "sb_publishable_workspace_fixture" },
   stdout: "inherit", stderr: "inherit",
 })
-const chrome = Bun.spawn([browserBin, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
+const chrome = Bun.spawn([browserBin, ...(manual ? [] : ["--headless=new"]), "--remote-debugging-port=0", `--user-data-dir=${profile}`,
   "--window-size=1440,960", "--no-first-run", "--disable-background-networking", "about:blank"], { stderr: "inherit" })
 const sockets: WebSocket[] = []
 
@@ -123,198 +125,222 @@ try {
   })).status)()`), 200)
   await tab.go("/auth/callback?code=durable-browser")
   await tab.visible("Durable glacier notebook")
-  await tab.go(chatUrl)
-  await tab.visible("Saved glacier answers")
-  await tab.type(editor, question)
-  await tab.command("Page.reload")
-  await until("recovered W4.1 draft", () => tab.evaluate(`${field}?.value === ${JSON.stringify(question)}`))
-  await pickPassage()
-  await tab.click("Send")
-  await tab.visible("Check submission")
-  await tab.visible("Running in Ollama")
-  const running = (await api(turnPath)).turns[0]
-  assert.deepEqual(running.passage, { source_id: source.source_id, version_id: source.version_id, block_id: source.blocks[0].block_id })
-  await tab.command("Page.reload")
-  await tab.visible("Running in Ollama")
-  await until("accepted draft cleared", () => tab.evaluate(`${field}?.value === ''`))
-  await tab.click("Check submission")
-  await until("submission acknowledgement recovered", () => tab.evaluate(`!document.body.innerText.includes('Check submission')`))
-  assert.equal((await api(turnPath)).turns.length, 1)
-  release.resolve()
-  await tab.visible(answer)
-  await tab.command("Page.reload")
-  await tab.visible(answer)
-  const saved = (await api(turnPath)).turns[0]
-  assert.equal(saved.turn_id, running.turn_id)
-  assert.equal(saved.run.run_id, running.run.run_id)
-  assert.equal(saved.run.evidence.excerpt, exactExcerpt)
-  assert.equal(saved.run.evidence.end_char, 1_200)
-  assert.equal(generations, 1)
-
-  await tab.evaluate(`document.querySelector('[aria-label="Saved conversation"] li button').click()`)
-  await until("citation opened the exact original excerpt", () => tab.evaluate(`document.querySelector('mark')?.textContent === ${JSON.stringify(exactExcerpt)}`))
-  await tab.go(`/?notebook=${notebook.notebook_id}&chat=question`)
-  await tab.visible("Quick question")
-  await pickPassage()
-  await tab.click("Ask about selected passages", true)
-  await tab.type('textarea[maxlength="1000"]', "Where does the ice go?")
-  await tab.click("Ask with Ollama")
-  await tab.visible(answer)
-  assert.equal((await api(turnPath)).turns.length, 1)
-  assert.equal(generations, 2)
-  console.log("PASS: real FastAPI and PostgreSQL, dropped acknowledgement and same-key replay after refresh, saved answer and original citation, and existing quick question")
-
-  const recoveryChat = await api(`${base}/chats`, { chat_id: crypto.randomUUID(), title: "Recoverable local run" })
-  const recoveryPath = `${base}/chats/${recoveryChat.chat_id}/turns`
-  await tab.go(`/?notebook=${notebook.notebook_id}&chat=${recoveryChat.chat_id}`)
-  await tab.visible("Recoverable local run")
-  await pickPassage()
-  await tab.type(editor, recoveryQuestion)
-  await tab.click("Send")
-  await tab.visible("Running in Ollama")
-  const activeRun = (await api(recoveryPath)).turns[0]
-  const nextDraft = "Keep this newer question."
-  await tab.type(editor, nextDraft)
-  await tab.visible("Draft saved")
-
-  const proxy = "/api/proxy/v1/workspace/notebooks"
-  const pageReads = `performance.getEntriesByName(location.origin + ${JSON.stringify(proxy + recoveryPath)}).length`
-  const runReads = `performance.getEntriesByName(location.origin + ${JSON.stringify(proxy + `${base}/chats/${recoveryChat.chat_id}/runs/${activeRun.run.run_id}`)}).length`
-  const readsBeforeOffline = await tab.evaluate(pageReads)
-  await tab.command("Network.enable")
-  const connection = { latency: 0, downloadThroughput: -1, uploadThroughput: -1 }
-  await tab.command("Network.emulateNetworkConditions", { ...connection, offline: true })
-  await tab.visible("Offline. Run status will refresh when you reconnect.")
-  await tab.command("Network.emulateNetworkConditions", { ...connection, offline: false })
-  await until("reconnected history from FastAPI", () => tab.evaluate(`${pageReads} > ${readsBeforeOffline}`))
-
-  await until("visible conversation polls the active run", () => tab.evaluate(`${runReads} > 0`))
-  await tab.command("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
-  const clickPanel = (label: string) => tab.evaluate(`[...document.querySelectorAll('[aria-label="Workspace panels"] button')]
-    .find(button => button.textContent.trim() === ${JSON.stringify(label)}).click()`)
-  await clickPanel("Sources")
-  await until("mobile Sources hides the conversation", () => tab.evaluate(`document.querySelector('[aria-label="Saved conversation"]').getClientRects().length === 0`))
-  await Bun.sleep(250)
-  const readsWhileHidden = await tab.evaluate(runReads)
-  await Bun.sleep(2_600)
-  assert.equal(await tab.evaluate(runReads), readsWhileHidden)
-  const readsBeforeReturn = await tab.evaluate(pageReads)
-  await clickPanel("Workspace")
-  await until("mobile Workspace refreshes the conversation", () => tab.evaluate(`${pageReads} > ${readsBeforeReturn}`))
-  await tab.command("Emulation.clearDeviceMetricsOverride")
-
-  await tab.evaluate(`(() => {
-    const stop = [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Stop');
-    stop.focus(); stop.click();
-  })()`)
-  await tab.visible("Run stopped")
-  assert.equal(await tab.evaluate("document.activeElement?.textContent"), "Run stopped")
-  await tab.visible("Ollama may already have received this question.")
-  releaseStopped.resolve()
-  await tab.command("Page.reload")
-  await tab.visible("Run stopped")
-  await tab.click("Restore question")
-  await tab.visible("Your current draft is still in the editor.")
-  assert.equal(await tab.evaluate(`${field}?.value`), nextDraft)
-
-  await tab.evaluate(`document.querySelector('[aria-label="Open chat"]').click()`)
-  await until("quick-question choice", () => tab.evaluate(`[...document.querySelectorAll('[role=option]')].some(option => option.textContent.includes('Quick question'))`))
-  await tab.evaluate(`[...document.querySelectorAll('[role=option]')].find(option => option.textContent.includes('Quick question')).click()`)
-  await until("quick-question location", () => tab.evaluate(`new URL(location.href).searchParams.get('chat') === 'question'`))
-  await tab.evaluate("history.back()")
-  await tab.visible("Run stopped")
-  await tab.evaluate("history.forward()")
-  await until("Forward reopens quick question", () => tab.evaluate(`new URL(location.href).searchParams.get('chat') === 'question' && !document.body.innerText.includes('Run stopped')`))
-  await tab.evaluate("history.back()")
-  await tab.visible("Run stopped")
-
-  await tab.click("Retry run")
-  await tab.visible(answer)
-  const history = (await api(recoveryPath)).turns
-  assert.equal(history.length, 2)
-  assert.equal(history[0].run.status, "stopped")
-  assert.equal(history[0].run.answer, null)
-  assert.equal(history[1].run.retry_of_run_id, activeRun.run.run_id)
-  assert.equal(history[1].run.status, "completed")
-  assert.deepEqual(history[1].passage, activeRun.passage)
-  assert.equal(await tab.evaluate(`${field}?.value`), nextDraft)
-  await tab.evaluate(`(() => { const editor = ${field}; editor.focus(); editor.select() })()`)
-  await tab.command("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", windowsVirtualKeyCode: 8 })
-  await tab.command("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", windowsVirtualKeyCode: 8 })
-  await until("empty draft is saved", async () => (await api(`${base}/chats/${recoveryChat.chat_id}`)).draft.text === "")
-  await tab.click("Restore question")
-  await until("stopped question restored with composer focus", () => tab.evaluate(`${field}?.value === ${JSON.stringify(recoveryQuestion)} && document.activeElement === ${field}`))
-  assert.equal(recoveryDispatches, 2)
-  console.log("PASS: offline/reconnect, mobile polling suspension, Stop and focus, refresh and Back/Forward, preserved and restored drafts, and explicit linked retry")
-
-  const savedCitation = `[...document.querySelectorAll('[aria-label="Saved conversation"] li button')]
-    .find(button => button.textContent.includes(${JSON.stringify(quote)}))`
-  await tab.evaluate(`${savedCitation}.click()`)
-  await until("the saved citation opens before withdrawal", () => tab.evaluate(`document.querySelector('mark')?.textContent === ${JSON.stringify(exactExcerpt)}`))
-  const erased = await fetch(`${apiOrigin}/_fixture/text${base}/${source.source_id}/${source.version_id}`, {
-    method: "DELETE", headers: { Authorization: `Bearer ${token}` },
-  })
-  assert.equal(erased.status, 204)
-  await tab.evaluate(`${savedCitation}.click()`)
-  await tab.visible("The pinned passage is unavailable.")
-  await until("withdrawal clears both the answer and the preview", () => tab.evaluate(`document.querySelector('mark') === null && !document.body.innerText.includes(${JSON.stringify(answer)})`))
-  await tab.command("Page.reload")
-  await tab.visible("The pinned passage is unavailable.")
-  assert.equal(await tab.evaluate(`document.querySelector('mark') === null && !document.body.innerText.includes(${JSON.stringify(quote)})`), true)
-  assert.equal(await tab.evaluate(`${field}?.value`), recoveryQuestion)
-  console.log("PASS: a withdrawn citation clears the cached answer and existing preview, stays unavailable after reload, and preserves the draft")
-
-  if (process.env.WORKSPACE_BROWSER_GEMINI === "1") {
-    await api(`${base}/text-sources`, { title: "Cloud fixture included", format: "plain", text: "Controlled glacier excerpt." })
+  if (manual) {
+    const first = await api(`${base}/text-sources`, { title: "Cloud fixture included", format: "plain", text: "Controlled glacier excerpt." })
     await api(`${base}/text-sources`, { title: "Cloud fixture excluded", format: "plain", text: "Excluded glacier excerpt." })
-    const cloudChat = await api(`${base}/chats`, { chat_id: crypto.randomUUID(), title: "Review Gemini answer" })
-    const path = `${base}/chats/${cloudChat.chat_id}`
-    const setup = await fetch(`${apiOrigin}/v1/workspace/notebooks${path}/pending-settings`, {
+    const setup = await fetch(`${apiOrigin}/v1/workspace/notebooks${base}/chats/${chat.chat_id}/pending-settings`, {
       method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ expected_revision: 0, execution: {
         mode: "manual", manual_target: { provider: "gemini", model: "gemini-3.5-flash-lite" },
+        source_scope: { mode: "specific_sources", sources: [{ kind: "text", source_id: first.source_id }] },
       } }),
     })
     assert.equal(setup.status, 200)
-    await tab.go(`/?notebook=${notebook.notebook_id}&chat=${cloudChat.chat_id}`)
-    await tab.visible("Review Gemini answer")
-    await tab.click("Configure Run")
-    await tab.evaluate(`document.querySelector('[role=dialog] details').open = true`)
-    await tab.evaluate(`(() => {
-      const select = document.querySelector('[role=dialog] select')
-      select.value = 'specific_sources'
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    })()`)
-    await tab.type('[role=dialog] input[type=search]', "included")
-    await tab.evaluate(`document.querySelector('[role=dialog] fieldset input[type=checkbox]').click()`)
-    await tab.type('[role=dialog] input[type=search]', "excluded")
-    await tab.visible("1 selected across all sources")
-    await tab.click("Apply")
-    await until("scope applies", () => tab.evaluate(`!document.querySelector("[role=dialog]")`))
+    await tab.go(chatUrl)
+    await tab.visible("Saved glacier answers")
     await tab.type(editor, "Summarize glacier evidence.")
-    await tab.click("Send")
+    console.log("Simulated Gemini is ready in Chrome. Press Ctrl+C here when finished.")
+    const stop = Promise.withResolvers<void>()
+    process.once("SIGINT", stop.resolve)
     try {
-      await tab.visible("Review Gemini disclosure")
-    } catch (error) {
-      console.error(await tab.evaluate(`({
-        alerts: [...document.querySelectorAll('[role=alert]')].map(element => element.textContent),
-        recent: performance.getEntriesByType('resource').filter(entry => entry.name.includes('/chats/'))
-          .slice(-8).map(entry => [new URL(entry.name).pathname.split('/').at(-1), entry.responseStatus]),
-      })`))
-      throw error
+      await Promise.race([stop.promise, chrome.exited])
+    } finally {
+      process.off("SIGINT", stop.resolve)
     }
-    await tab.visible("Controlled glacier excerpt.")
-    assert.equal(await tab.evaluate(`document.querySelector('[role=dialog]').innerText.includes('Excluded glacier excerpt.')`), false)
-    assert.equal((await api(`${path}/turns`)).turns.length, 0)
-    await tab.click("Cancel")
-    await until("focus returns to Send", () => tab.evaluate(`document.activeElement?.textContent === 'Send'`))
+  } else {
+    await tab.go(chatUrl)
+    await tab.visible("Saved glacier answers")
+    await tab.type(editor, question)
+    await tab.command("Page.reload")
+    await until("recovered W4.1 draft", () => tab.evaluate(`${field}?.value === ${JSON.stringify(question)}`))
+    await pickPassage()
     await tab.click("Send")
-    await tab.click("Approve and send")
-    await tab.visible("Reviewed browser answer.")
-    const cloudTurn = (await api(`${path}/turns`)).turns[0]
-    assert.equal(cloudTurn.run.execution.attempts[0].provider, "gemini")
-    assert.equal(cloudTurn.run.evidence_items.length, 1)
-    console.log("PASS: source filters preserve hidden selection, Gemini preview is exact, Cancel preserves focus, and explicit approval saves a controlled answer")
+    await tab.visible("Check submission")
+    await tab.visible("Running in Ollama")
+    const running = (await api(turnPath)).turns[0]
+    assert.deepEqual(running.passage, { source_id: source.source_id, version_id: source.version_id, block_id: source.blocks[0].block_id })
+    await tab.command("Page.reload")
+    await tab.visible("Running in Ollama")
+    await until("accepted draft cleared", () => tab.evaluate(`${field}?.value === ''`))
+    await tab.click("Check submission")
+    await until("submission acknowledgement recovered", () => tab.evaluate(`!document.body.innerText.includes('Check submission')`))
+    assert.equal((await api(turnPath)).turns.length, 1)
+    release.resolve()
+    await tab.visible(answer)
+    await tab.command("Page.reload")
+    await tab.visible(answer)
+    const saved = (await api(turnPath)).turns[0]
+    assert.equal(saved.turn_id, running.turn_id)
+    assert.equal(saved.run.run_id, running.run.run_id)
+    assert.equal(saved.run.evidence.excerpt, exactExcerpt)
+    assert.equal(saved.run.evidence.end_char, 1_200)
+    assert.equal(generations, 1)
+
+    await tab.evaluate(`document.querySelector('[aria-label="Saved conversation"] li button').click()`)
+    await until("citation opened the exact original excerpt", () => tab.evaluate(`document.querySelector('mark')?.textContent === ${JSON.stringify(exactExcerpt)}`))
+    await tab.go(`/?notebook=${notebook.notebook_id}&chat=question`)
+    await tab.visible("Quick question")
+    await pickPassage()
+    await tab.click("Ask about selected passages", true)
+    await tab.type('textarea[maxlength="1000"]', "Where does the ice go?")
+    await tab.click("Ask with Ollama")
+    await tab.visible(answer)
+    assert.equal((await api(turnPath)).turns.length, 1)
+    assert.equal(generations, 2)
+    console.log("PASS: real FastAPI and PostgreSQL, dropped acknowledgement and same-key replay after refresh, saved answer and original citation, and existing quick question")
+
+    const recoveryChat = await api(`${base}/chats`, { chat_id: crypto.randomUUID(), title: "Recoverable local run" })
+    const recoveryPath = `${base}/chats/${recoveryChat.chat_id}/turns`
+    await tab.go(`/?notebook=${notebook.notebook_id}&chat=${recoveryChat.chat_id}`)
+    await tab.visible("Recoverable local run")
+    await pickPassage()
+    await tab.type(editor, recoveryQuestion)
+    await tab.click("Send")
+    await tab.visible("Running in Ollama")
+    const activeRun = (await api(recoveryPath)).turns[0]
+    const nextDraft = "Keep this newer question."
+    await tab.type(editor, nextDraft)
+    await tab.visible("Draft saved")
+
+    const proxy = "/api/proxy/v1/workspace/notebooks"
+    const pageReads = `performance.getEntriesByName(location.origin + ${JSON.stringify(proxy + recoveryPath)}).length`
+    const runReads = `performance.getEntriesByName(location.origin + ${JSON.stringify(proxy + `${base}/chats/${recoveryChat.chat_id}/runs/${activeRun.run.run_id}`)}).length`
+    const readsBeforeOffline = await tab.evaluate(pageReads)
+    await tab.command("Network.enable")
+    const connection = { latency: 0, downloadThroughput: -1, uploadThroughput: -1 }
+    await tab.command("Network.emulateNetworkConditions", { ...connection, offline: true })
+    await tab.visible("Offline. Run status will refresh when you reconnect.")
+    await tab.command("Network.emulateNetworkConditions", { ...connection, offline: false })
+    await until("reconnected history from FastAPI", () => tab.evaluate(`${pageReads} > ${readsBeforeOffline}`))
+
+    await until("visible conversation polls the active run", () => tab.evaluate(`${runReads} > 0`))
+    await tab.command("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+    const clickPanel = (label: string) => tab.evaluate(`[...document.querySelectorAll('[aria-label="Workspace panels"] button')]
+      .find(button => button.textContent.trim() === ${JSON.stringify(label)}).click()`)
+    await clickPanel("Sources")
+    await until("mobile Sources hides the conversation", () => tab.evaluate(`document.querySelector('[aria-label="Saved conversation"]').getClientRects().length === 0`))
+    await Bun.sleep(250)
+    const readsWhileHidden = await tab.evaluate(runReads)
+    await Bun.sleep(2_600)
+    assert.equal(await tab.evaluate(runReads), readsWhileHidden)
+    const readsBeforeReturn = await tab.evaluate(pageReads)
+    await clickPanel("Workspace")
+    await until("mobile Workspace refreshes the conversation", () => tab.evaluate(`${pageReads} > ${readsBeforeReturn}`))
+    await tab.command("Emulation.clearDeviceMetricsOverride")
+
+    await tab.evaluate(`(() => {
+      const stop = [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Stop');
+      stop.focus(); stop.click();
+    })()`)
+    await tab.visible("Run stopped")
+    assert.equal(await tab.evaluate("document.activeElement?.textContent"), "Run stopped")
+    await tab.visible("Ollama may already have received this question.")
+    releaseStopped.resolve()
+    await tab.command("Page.reload")
+    await tab.visible("Run stopped")
+    await tab.click("Restore question")
+    await tab.visible("Your current draft is still in the editor.")
+    assert.equal(await tab.evaluate(`${field}?.value`), nextDraft)
+
+    await tab.evaluate(`document.querySelector('[aria-label="Open chat"]').click()`)
+    await until("quick-question choice", () => tab.evaluate(`[...document.querySelectorAll('[role=option]')].some(option => option.textContent.includes('Quick question'))`))
+    await tab.evaluate(`[...document.querySelectorAll('[role=option]')].find(option => option.textContent.includes('Quick question')).click()`)
+    await until("quick-question location", () => tab.evaluate(`new URL(location.href).searchParams.get('chat') === 'question'`))
+    await tab.evaluate("history.back()")
+    await tab.visible("Run stopped")
+    await tab.evaluate("history.forward()")
+    await until("Forward reopens quick question", () => tab.evaluate(`new URL(location.href).searchParams.get('chat') === 'question' && !document.body.innerText.includes('Run stopped')`))
+    await tab.evaluate("history.back()")
+    await tab.visible("Run stopped")
+
+    await tab.click("Retry run")
+    await tab.visible(answer)
+    const history = (await api(recoveryPath)).turns
+    assert.equal(history.length, 2)
+    assert.equal(history[0].run.status, "stopped")
+    assert.equal(history[0].run.answer, null)
+    assert.equal(history[1].run.retry_of_run_id, activeRun.run.run_id)
+    assert.equal(history[1].run.status, "completed")
+    assert.deepEqual(history[1].passage, activeRun.passage)
+    assert.equal(await tab.evaluate(`${field}?.value`), nextDraft)
+    await tab.evaluate(`(() => { const editor = ${field}; editor.focus(); editor.select() })()`)
+    await tab.command("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", windowsVirtualKeyCode: 8 })
+    await tab.command("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", windowsVirtualKeyCode: 8 })
+    await until("empty draft is saved", async () => (await api(`${base}/chats/${recoveryChat.chat_id}`)).draft.text === "")
+    await tab.click("Restore question")
+    await until("stopped question restored with composer focus", () => tab.evaluate(`${field}?.value === ${JSON.stringify(recoveryQuestion)} && document.activeElement === ${field}`))
+    assert.equal(recoveryDispatches, 2)
+    console.log("PASS: offline/reconnect, mobile polling suspension, Stop and focus, refresh and Back/Forward, preserved and restored drafts, and explicit linked retry")
+
+    const savedCitation = `[...document.querySelectorAll('[aria-label="Saved conversation"] li button')]
+      .find(button => button.textContent.includes(${JSON.stringify(quote)}))`
+    await tab.evaluate(`${savedCitation}.click()`)
+    await until("the saved citation opens before withdrawal", () => tab.evaluate(`document.querySelector('mark')?.textContent === ${JSON.stringify(exactExcerpt)}`))
+    const erased = await fetch(`${apiOrigin}/_fixture/text${base}/${source.source_id}/${source.version_id}`, {
+      method: "DELETE", headers: { Authorization: `Bearer ${token}` },
+    })
+    assert.equal(erased.status, 204)
+    await tab.evaluate(`${savedCitation}.click()`)
+    await tab.visible("The pinned passage is unavailable.")
+    await until("withdrawal clears both the answer and the preview", () => tab.evaluate(`document.querySelector('mark') === null && !document.body.innerText.includes(${JSON.stringify(answer)})`))
+    await tab.command("Page.reload")
+    await tab.visible("The pinned passage is unavailable.")
+    assert.equal(await tab.evaluate(`document.querySelector('mark') === null && !document.body.innerText.includes(${JSON.stringify(quote)})`), true)
+    assert.equal(await tab.evaluate(`${field}?.value`), recoveryQuestion)
+    console.log("PASS: a withdrawn citation clears the cached answer and existing preview, stays unavailable after reload, and preserves the draft")
+
+    if (process.env.WORKSPACE_BROWSER_GEMINI === "1") {
+      await api(`${base}/text-sources`, { title: "Cloud fixture included", format: "plain", text: "Controlled glacier excerpt." })
+      await api(`${base}/text-sources`, { title: "Cloud fixture excluded", format: "plain", text: "Excluded glacier excerpt." })
+      const cloudChat = await api(`${base}/chats`, { chat_id: crypto.randomUUID(), title: "Review Gemini answer" })
+      const path = `${base}/chats/${cloudChat.chat_id}`
+      const setup = await fetch(`${apiOrigin}/v1/workspace/notebooks${path}/pending-settings`, {
+        method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ expected_revision: 0, execution: {
+          mode: "manual", manual_target: { provider: "gemini", model: "gemini-3.5-flash-lite" },
+        } }),
+      })
+      assert.equal(setup.status, 200)
+      await tab.go(`/?notebook=${notebook.notebook_id}&chat=${cloudChat.chat_id}`)
+      await tab.visible("Review Gemini answer")
+      await tab.click("Configure Run")
+      await tab.evaluate(`document.querySelector('[role=dialog] details').open = true`)
+      await tab.evaluate(`(() => {
+        const select = document.querySelector('[role=dialog] select')
+        select.value = 'specific_sources'
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })()`)
+      await tab.type('[role=dialog] input[type=search]', "included")
+      await tab.evaluate(`document.querySelector('[role=dialog] fieldset input[type=checkbox]').click()`)
+      await tab.type('[role=dialog] input[type=search]', "excluded")
+      await tab.visible("1 selected across all sources")
+      await tab.click("Apply")
+      await until("scope applies", () => tab.evaluate(`!document.querySelector("[role=dialog]")`))
+      await tab.type(editor, "Summarize glacier evidence.")
+      await tab.click("Send")
+      try {
+        await tab.visible("Review Gemini disclosure")
+      } catch (error) {
+        console.error(await tab.evaluate(`({
+          alerts: [...document.querySelectorAll('[role=alert]')].map(element => element.textContent),
+          recent: performance.getEntriesByType('resource').filter(entry => entry.name.includes('/chats/'))
+            .slice(-8).map(entry => [new URL(entry.name).pathname.split('/').at(-1), entry.responseStatus]),
+        })`))
+        throw error
+      }
+      await tab.visible("Controlled glacier excerpt.")
+      assert.equal(await tab.evaluate(`document.querySelector('[role=dialog]').innerText.includes('Excluded glacier excerpt.')`), false)
+      assert.equal((await api(`${path}/turns`)).turns.length, 0)
+      await tab.click("Cancel")
+      await until("focus returns to Send", () => tab.evaluate(`document.activeElement?.textContent === 'Send'`))
+      await tab.click("Send")
+      await tab.click("Approve and send")
+      await tab.visible("Reviewed browser answer.")
+      const cloudTurn = (await api(`${path}/turns`)).turns[0]
+      assert.equal(cloudTurn.run.execution.attempts[0].provider, "gemini")
+      assert.equal(cloudTurn.run.evidence_items.length, 1)
+      console.log("PASS: source filters preserve hidden selection, Gemini preview is exact, Cancel preserves focus, and explicit approval saves a controlled answer")
+    }
   }
 } finally {
   release.resolve()

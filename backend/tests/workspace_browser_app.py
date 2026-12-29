@@ -36,6 +36,7 @@ settings = auth_settings(
     ingestion_poll_seconds=0.25,
 )
 browser_cloud = os.getenv("WORKSPACE_BROWSER_GEMINI") == "1"
+browser_manual = os.getenv("WORKSPACE_BROWSER_MANUAL") == "1"
 if browser_cloud:
     model = "gemini-3.5-flash-lite"
     project = "fixture-" + os.environ["WORKSPACE_BROWSER_ACCOUNT"].replace("-", "")[:20]
@@ -72,14 +73,19 @@ if browser_cloud:
 
 
 async def fake_browser_gemini(review: WorkspaceGeminiReview) -> tuple[object, dict[str, int]]:
-    assert browser_cloud and "Controlled glacier excerpt." in review.provider_input
-    assert "Excluded glacier excerpt." not in review.provider_input
+    assert browser_cloud
+    quote = "Controlled glacier excerpt."
+    if browser_manual:
+        quote = review.prepared.passages[0].excerpt[:280].strip()
+    else:
+        assert quote in review.provider_input
+        assert "Excluded glacier excerpt." not in review.provider_input
     return {
         "blocks": [
             {
                 "text": "Reviewed browser answer.",
                 "citations": [
-                    {"reference": "E1", "quote": "Controlled glacier excerpt."},
+                    {"reference": "E1", "quote": quote},
                 ],
             }
         ]
@@ -88,7 +94,7 @@ async def fake_browser_gemini(review: WorkspaceGeminiReview) -> tuple[object, di
 
 app = create_app(settings)
 app_lifespan = app.router.lifespan_context
-_drop_next_acknowledgement = True
+_drop_next_acknowledgement = not browser_manual
 
 
 @app.delete("/_fixture/text/{notebook_id}/{source_id}/{version_id}")
