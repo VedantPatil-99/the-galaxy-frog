@@ -496,3 +496,40 @@ Measured 2026-12-13 on branch `feat/w42-configure-local`.
   - Chrome E2E (`scripts/workspace-configure-local.ts`): `PASS` covering modal entry/Escape/Cancel focus return, ArrowRight keyboard switching, disabled incompatible/excluded options with `aria-describedby`, `.workspace-portal` computed CSS tokens in light (`rgb(24, 109, 101)`) and dark (`rgb(143, 209, 193)`) themes, `0` horizontal overflow (`320–1440px`), pending override recovery across reload + offline/online sync, full-reload dropped-ack `Manual` replay, one-shot reset after confirmed turn, per-chat Remember isolation, per-account `localStorage` isolation, conflict edit preservation + reload, Restore question guard, real `ollama_unreachable` blocking, and `0` Gemini network requests.
   - Regression E2E (`workspace-account-isolation.ts`, `workspace-durable-ollama.ts`, `workspace-inspect-citations.ts`) + contracts/format/lint/typecheck/build/`pre_commit`: all `PASS`.
 - **Boundaries & Caveats**: Local provider behavior validated using fake Ollama HTTP/worker test doubles; cloud Gemini execution (`#35`–`#37`) and automatic fallback (`#37`) remain gated and excluded from this measurement.
+
+## W4.2 scoped evidence and reviewed Gemini
+
+2026-12-29. The implementation used Issue #27 and the merged Configure Run baseline
+`7e03a73`. Tests ran on Windows, PostgreSQL 17 with pgvector, FastAPI, the production
+Next.js build, headless Chrome, synthetic Auth and application-controlled Ollama and
+Gemini adapters. Migration `20261213_0032` applied to fresh disposable loopback databases.
+
+- The consolidated backend run reported 1,728 passes, four skips and five failures in
+  481.18 seconds. All five failures were outdated API inventory, response or probe
+  fixtures. After reconciling the fixtures, the backend unit suite passed 1,639 tests
+  in 46.19 seconds and the targeted PostgreSQL rerun passed eight tests in 55.67 seconds.
+  The PostgreSQL rerun included five controlled cases for Manual Gemini, Automatic
+  pre-dispatch fallback, uncertain local dispatch, Stop, and quota exhaustion. Cases
+  used two synthetic text sources and concurrent duplicate submissions. They verified
+  cross-account rejection, exact excerpt selection, same-key replay, and that withdrawing
+  the examined source withheld the answer. There were zero Gemini calls during preparation
+  and zero live cloud requests.
+- OpenAPI generation and synchronization, backend Ruff and Pyright, frontend ESLint and
+  TypeScript, and the Next.js production build passed. The web suite passed 77 tests.
+  Windows sandbox restrictions affected Git Bash and local file fixture paths in the
+  initial checks. Those checks passed outside that restriction.
+- Production-build Chrome passed the durable local and account-isolation journeys,
+  including dropped acknowledgement, same-key replay, Stop and reconnect, mobile
+  polling, original citation readback, withdrawal, quick questions and newer-draft
+  preservation. The Configure Run regression passed keyboard and responsive checks
+  from 320 to 1440 CSS px. The additional controlled Gemini journey verified that a
+  hidden source selection persisted across filters, review disclosed only the included
+  excerpt, Cancel returned focus to Send, and explicit approval saved one answer with a
+  Gemini attempt. Each script exercised one browser journey. The account fixture used
+  two tabs.
+
+Suite elapsed times above include fixture setup and cleanup and do not measure per-stage
+latency. The 100-source/20,000-passage performance workload, 100-request contention,
+spoken screen-reader output, coverage enforcement, hosted CI, production database
+roles, and live Ollama/Gemini timing and billing acceptance were outside these results.
+Durable video replay remains gated. [Migration and rollout](adr/0017-workspace-chats-and-drafts.md#rollout)
